@@ -282,6 +282,13 @@ tr.inaktiv-sor td:nth-child(3){opacity:.72}
   padding:11px 18px;background:var(--se-kek);color:#fff;border-radius:999px;
   box-shadow:var(--e3);font-size:13.5px;font-weight:600;max-width:92vw;text-align:center}
 #jelzesSav[hidden]{display:none}
+/* egyidejű szerkesztés ütközése: addig marad kint, amíg a felhasználó el nem olvasta */
+#utkozesSav{position:fixed;left:50%;transform:translateX(-50%);top:16px;z-index:96;width:min(560px,94vw);
+  max-height:60vh;overflow:auto;padding:14px 18px;background:#fff;color:var(--se-kek);
+  border:2px solid var(--kritikus);border-radius:12px;box-shadow:var(--e3);font-size:13.5px}
+#utkozesSav[hidden]{display:none}
+#utkozesSav ul{margin:8px 0;padding-left:18px}
+#utkozesSav p{margin:0 0 10px}
 #jelzesSav.hiba{background:var(--kritikus)}
 @media(prefers-reduced-motion:no-preference){
   #jelzesSav:not([hidden]){animation:jelzesBe .18s ease-out}
@@ -1046,6 +1053,12 @@ mark{background:#FDF3DF;color:inherit;padding:0 1px;border-radius:3px;font-weigh
 <div id="ertesitesPanel"></div>
 <a class="ugras" href="#fotartalom">Ugrás a tartalomra</a>
 <div id="jelzesSav" role="status" aria-live="polite" hidden></div>
+<div id="utkozesSav" role="alert" hidden>
+  <b>Más is módosította ugyanezt</b>
+  <ul id="utkozesLista"></ul>
+  <p>Ha a te adatod a helyes, írd be újra. Az Előzmények fülön is megtalálod.</p>
+  <button class="gomb" id="utkozesRendben" type="button">Rendben</button>
+</div>
 <div id="visszavonSav" role="status" aria-live="polite" hidden>
   <span class="szoveg"></span>
   <button type="button" class="gomb masodlagos mini">Visszavonás</button>
@@ -3175,13 +3188,15 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       // A módosító neve és az időbélyeg önmagában nem tartalom: enélkül egy üres
       // mentés is bejegyzést hozott létre a közös adatbázisban (a "ki" mező előre
       // ki van töltve), és a cikk feleslegesen kiegészítettnek látszott.
-      const van = Object.entries(uj)
+      // az adatlap nyitása óta érkezett más módosítás megmarad
+      const kesz = window.szinkron.urlapFesul("cikk_mod", kod, m, { ...megorzendo, ...uj }, CIKK_MOD[kod]);
+      const van = Object.entries(kesz)
         .some(([k, v]) => v && k !== "ki" && k !== "mikor");
       // A megőrzendő rész (kézi cikk törzsadata, átnézve jelölés) önmagában is ok
       // a bejegyzés megtartására: eddig egy üres mentés letörölte az átnézve
       // jelölést, tehát a cikk visszakerült a munkalistára.
       const megorzendoVan = Object.values(megorzendo).some(v => v);
-      if (van || m.sajat || megorzendoVan) CIKK_MOD[kod] = { ...megorzendo, ...uj };
+      if (van || m.sajat || megorzendoVan) CIKK_MOD[kod] = kesz;
       else { delete CIKK_MOD[kod]; if (window.modTorlesJelH) window.modTorlesJelH(kod); }
       sajatUjra(); cikkIndexEpit();     // a kézi cikkek adatai is frissüljenek
       jelolPiszkos("cikk_mod");
@@ -3286,11 +3301,13 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   //            tétel a gazdasági iroda elé ----------
   const ujModal = document.getElementById("ujTetelModal");
   let ujSzerkesztettId = null;          // ha meglévő tételt szerkesztünk
+  let ujNyitaskor = null;               // a tétel az űrlap megnyitásakor
   const ujMezo = id => document.getElementById(id);
   const UJ_MEZOK = ["ujNev","ujMenny","ujEgyseg","ujKiszereles","ujForgalmazo","ujCikkszam","ujIndok","ujSurgosOk"];
 
   function ujTetelNyit(kezdoNev, tetel){
     ujSzerkesztettId = tetel ? tetel.id : null;
+    ujNyitaskor = tetel ? JSON.parse(JSON.stringify(tetel)) : null;
     UJ_MEZOK.forEach(id => { const e = ujMezo(id); if (e){ e.value = ""; e.classList.remove("hibas"); } });
     ["ujNevHiba","ujMennyHiba","ujForgHiba","ujIndokHiba","ujSurgosHiba"].forEach(id => ujMezo(id).textContent = "");
     ujMezo("ujMenny").value = tetel ? (tetel.menny || 1) : 1;
@@ -3365,7 +3382,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     };
     const meglevo = ujSzerkesztettId ? MUNKA.tetelek.find(t => t.id === ujSzerkesztettId) : null;
     if (meglevo){
-      Object.assign(meglevo, adat);
+      Object.assign(meglevo, window.szinkron.urlapFesul("tetelek", meglevo.id, ujNyitaskor, adat, meglevo));
       meglevo.mod = new Date().toISOString();
       Object.keys(adat).forEach(m => valtozasJelol("tetelek", meglevo.id, m));
       esemeny("új cikk javítása", adat.nev, adat.menny + " " + adat.egyseg);
@@ -5080,6 +5097,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   <div class="kartya">
     <h3>Verziónapló – mi változott?</h3>
     <p style="margin-bottom:6px"><b>v3.9</b> · a frissen hozzáadott tétel az igénylista tetejére kerül, nem az aljára, tehát hosszú listán sem kell utána görgetni (Joli kérése)</p>
+    <p style="margin-bottom:6px"><b>v3.9</b> · egyidejű szerkesztésnél senki adata nem vész el: a mentés előbb megnézi, mentett-e közben más, és mezőnként összefésül. Ha ketten ugyanazt a mezőt írtátok át, az elsőként elmentett érték marad, és a felület kiírja, mi nem került be. Kapcsolatkiesés után a lap magától frissül</p>
     <p style="margin-bottom:6px"><b>v3.8</b> · a Gazdasági xlsx a gazdasági iroda kérése szerint (cég megnevezése, cég általi cikkszám, mennyiség mindig darabban, nettó ár, nincs egység, összes darab és megjegyzés oszlop), és a rendelésnapló blokkjából egy kattintással előre megírt e-mail nyílik Timcsinek</p>
     <p style="margin-bottom:6px"><b>v3.7</b> · azonos nevű (duplikált) cikkek kiszűrése egy kattintással, a mentetlen adatlap-módosítás nem veszik el, az elolvasott értesítés eltűnik a harangról, egyidejű szerkesztésnél mezőnként fésülünk össze a cikktörzsben, és a felület billentyűzetről, illetve képernyőolvasóval is végigjárható</p>
     <p style="margin-bottom:6px"><b>v3.6</b> · gyorskereső (Ctrl+K) minden nézethez, művelethez és cikkhez, tömeges kitöltés a Cikktörzsben (gyártó, kiszerelés, megjegyzés egyszerre sok cikknek), Excel-export a szűrt cikktörzsből, az átnézve jelölés visszavonható, a cikk adatlapjának mentése és a cikktörzsi tömeges műveletek fél percen belül visszavonhatók egy sávból</p>
@@ -5129,122 +5147,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // a helyben törölt igénylista-tételek (hogy egy időközbeni távoli frissítés ne
   // tegye vissza őket), magától kiürül, amint a szerver is követi a törlést
   const tetelLevettek = new Map();
-  // Mezőszintű nyilvántartás: melyik tétel melyik mezőjét írtuk át a legutóbbi
-  // mentés óta. Összefésülésnél a beérkező (kolléga által mentett) állapotra csak
-  // ezeket tesszük rá, tehát ha ő a mennyiséget írta, mi a megjegyzést, mindkettő
-  // megmarad. A mentés sikere után a nyilvántartás kiürül (window.helyiValtozasTorol).
-  const helyiValtozasok = new Map();   // szakasz -> Map(azonosító -> Set(mezőnév))
-  function valtozasJelol(szakasz, azonosito, mezo){
-    if (!helyiValtozasok.has(szakasz)) helyiValtozasok.set(szakasz, new Map());
-    const m = helyiValtozasok.get(szakasz);
-    if (!m.has(String(azonosito))) m.set(String(azonosito), new Set());
-    m.get(String(azonosito)).add(mezo);
-  }
-  window.helyiValtozasTorol = szakasz => helyiValtozasok.delete(szakasz);
-  // a helyben módosított mezők visszahelyezése a beérkező elemre
-  function mezoketRatesz(szakasz, azonosito, tavoliElem, helyiElem){
-    const m = helyiValtozasok.get(szakasz);
-    const mezok = m && m.get(String(azonosito));
-    if (!mezok || !mezok.size) return tavoliElem;
-    const uj = { ...tavoliElem };
-    mezok.forEach(mezo => { uj[mezo] = helyiElem[mezo]; });
-    return uj;
-  }
-  function osszefuz(kulcs, tavoli){
-    try {
-      if (kulcs === "leadott" && Array.isArray(tavoli)){
-        const map = new Map(tavoli.map(r => [String(r.id), r]));
-        MUNKA.leadott.forEach(r => {
-          const t = map.get(String(r.id));
-          // távoli pár nélkül csak a nálunk most született blokk maradhat, a többi
-          // (máshol törölt) blokkot nem élesztjük újra
-          if (!t){ if (sajatUjBlokkok.has(String(r.id))) map.set(String(r.id), r); return; }
-          // mezőszinten fésülünk: a blokk saját mezői és minden tétel mezői külön,
-          // hogy két egyidejű beérkeztetés ne írja ki egymást
-          const ossz = mezoketRatesz("leadott", r.id, t, r);
-          if (Array.isArray(t.tetelek)){
-            ossz.tetelek = t.tetelek.map((tt, i) => {
-              const helyi = (r.tetelek || [])[i];
-              return helyi ? mezoketRatesz("leadott", r.id + "#" + i, tt, helyi) : tt;
-            });
-          }
-          map.set(String(r.id), ossz);
-        });
-        return [...map.values()].sort((a,b) => String(b.mikor||"").localeCompare(String(a.mikor||"")));
-      }
-      if (kulcs === "tetelek" && Array.isArray(tavoli)){
-        const map = new Map(tavoli.map(t => [String(t.id), t]));
-        // A nálunk most felvett tételek a lista ELEJÉRE kerülnek (a saját sorrendjükben),
-        // különben egy beérkező távoli frissítés a lista aljára dobta volna őket, és a
-        // frissen hozzáadott tétel véletlenszerűen eltűnt volna a szem elől.
-        const helyiUjak = [];
-        MUNKA.tetelek.forEach(t => {
-          const tav = map.get(String(t.id));
-          if (!tav){ helyiUjak.push(t); return; }          // nálunk most felvett tétel
-          // mezőszinten: a beérkező tételre visszatesszük, amit MI írtunk át
-          map.set(String(t.id), mezoketRatesz("tetelek", t.id, tav, t));
-        });
-        // amit itt vettünk le a listáról, azt a távoli állapot ne hozza vissza
-        tetelLevettek.forEach((mikor, id) => {
-          const tav = map.get(String(id));
-          if (!tav) { tetelLevettek.delete(id); return; }
-          if (mikor > String(tav.mod || "")) map.delete(String(id));
-        });
-        return [...helyiUjak, ...map.values()];
-      }
-      if (kulcs === "cikk_kepek" && tavoli && typeof tavoli === "object"){
-        // fotóknál sosem dobunk el képet: a két oldal uniója marad
-        const ossz = { ...tavoli };
-        Object.entries(CIKK_KEPEK || {}).forEach(([kod, kepek]) => {
-          const t = tavoli[kod];
-          if (!t) { ossz[kod] = kepek; return; }
-          const latott = new Set(), egy = [];
-          [...(Array.isArray(t) ? t : []), ...(Array.isArray(kepek) ? kepek : [])].forEach(x => {
-            const jel = x && (x.adat || x);
-            if (jel && !latott.has(jel)){ latott.add(jel); egy.push(x); }
-          });
-          ossz[kod] = egy;
-        });
-        return ossz;
-      }
-      if (kulcs === "cikk_mod" && tavoli && typeof tavoli === "object"){
-        const ossz = { ...tavoli };
-        const jelolt = helyiValtozasok.get("cikk_mod");
-        Object.entries(CIKK_MOD || {}).forEach(([kod, m]) => {
-          const t = tavoli[kod];
-          if (!t) { ossz[kod] = m; return; }
-          // Ha csak EGY-EGY mezőt írtunk át helyben (tömeges kitöltés, átnézve
-          // jelölés), akkor a távoli bejegyzésre csak azokat tesszük rá, különben a
-          // kolléga ugyanezen a cikken végzett adatlap-mentése elveszne.
-          const mezok = jelolt && jelolt.get(String(kod));
-          if (mezok && mezok.size){ ossz[kod] = mezoketRatesz("cikk_mod", kod, t, m); return; }
-          if (m && m.mikor && (!t.mikor || String(m.mikor) > String(t.mikor))) ossz[kod] = m;
-        });
-        // amit itt töröltünk, azt a távoli állapot ne hozza vissza
-        modTorlesek.forEach((mikor, kod) => {
-          if (!tavoli[kod]) { modTorlesek.delete(kod); return; }
-          if (mikor > String((tavoli[kod]||{}).mikor || "")) delete ossz[kod];
-        });
-        return ossz;
-      }
-      if (kulcs === "keszlet" && tavoli && typeof tavoli === "object"){
-        const ido = x => String((x && (x.modositva || x.szamolva)) || "");
-        const ossz = { ...tavoli };
-        Object.entries(MUNKA.keszlet || {}).forEach(([kod, st]) => {
-          const t = tavoli[kod];
-          if (!t){ ossz[kod] = st; return; }
-          ossz[kod] = mezoketRatesz("keszlet", kod, t, st);
-        });
-        // amit itt vettünk le a követésből, azt a távoli állapot ne hozza vissza
-        keszletLevettek.forEach((mikor, kod) => {
-          if (!tavoli[kod]) { keszletLevettek.delete(kod); return; }
-          if (mikor > ido(tavoli[kod])) delete ossz[kod];
-        });
-        return ossz;
-      }
-    } catch(e){ console.error("Összefésülés hiba:", e); }
-    return tavoli;
-  }
+  // Az összefésülés a kiinduló állapothoz méri a változásokat (window.szinkron.fesul),
+  // ezért sem mező-, sem törlésjelölésre nincs szüksége. A hívások a helyükön maradtak.
+  function valtozasJelol(){}
   // Csak akkor tartjuk vissza a mások módosítását, ha a felhasználó tényleg most
   // gépel. Ha a kurzor csak ott áll egy mezőben, a frissítés bejöhet, különben egy
   // nyitva hagyott mező miatt soha nem látná a kolléga munkáját.
@@ -5277,7 +5182,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     kesz.forEach(k => {
       const v = vararakozoAlkalmazas.get(k);
       vararakozoAlkalmazas.delete(k);
-      window.szinkron.alkalmaz(k, v);
+      window.szinkron.alkalmaz(k, v.ertek, v.verzio);
     });
     if (kesz.length && !vararakozoAlkalmazas.size && window.mentesUjra) window.mentesUjra();
   }
@@ -5291,16 +5196,21 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // A Cikktörzs külön zárványban van, ezért átjáró kell hozzá.
   window.modTorlesJelH = kod => modTorlesek.set(String(kod), new Date().toISOString());
   window.szinkron.varakozik = kulcs => vararakozoAlkalmazas.has(kulcs);
-  window.szinkron.alkalmaz = (kulcs, ertek) => {
+  window.szinkron.statuszUjra = statuszUjra;
+  window.szinkron.cikkNev = kod => nevE(CIKK[kod] || { kod });
+  window.szinkron.alkalmaz = (kulcs, tavoli, verzio) => {
     if (halasztKell(kulcs)){
-      vararakozoAlkalmazas.set(kulcs, ertek);
+      vararakozoAlkalmazas.set(kulcs, { ertek: tavoli, verzio });
       jelzoUj();
       return;
     }
-    // Ha helyben van mentetlen módosítás ugyanebben a szakaszban, nem dobjuk el:
-    // a naplóblokkokat és a készletsorokat elemenként fésüljük össze, a frissebb
-    // módosítás nyer, így két egyidejű beérkeztetés sem írja ki egymást.
-    if (window.szinkron.piszkosE && window.szinkron.piszkosE(kulcs)) ertek = osszefuz(kulcs, ertek);
+    vararakozoAlkalmazas.delete(kulcs);
+    // A helyben mentetlen módosítást nem dobjuk el, a kollégáét nem írjuk felül:
+    // a kiinduló állapothoz képest mezőnként fésüljük össze a kettőt.
+    const kanon = window.szinkron.kanon, tavoliKanon = kanon(tavoli);
+    const { ertek, utkozesek } = window.szinkron.fesul(kulcs,
+      JSON.parse(window.szinkron.utolso[kulcs] || "null"), window.szinkron.allapot()[kulcs], tavoli);
+    window.szinkron.atvett(kulcs, JSON.parse(tavoliKanon), verzio);
     if (kulcs === "cikk_kepek"){ Object.keys(CIKK_KEPEK).forEach(k => delete CIKK_KEPEK[k]); Object.assign(CIKK_KEPEK, ertek || {}); }
     else if (kulcs === "cikk_mod"){
       Object.keys(CIKK_MOD).forEach(k => delete CIKK_MOD[k]); Object.assign(CIKK_MOD, ertek || {});
@@ -5316,6 +5226,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     else if (kulcs === "arak"){ keresRender(); kosarRender(); naploRender(); arfigyeloRender(); }
     else if (kulcs === "hasznalat") keresRender();
     if (attKesz) attekintesRender();
+    if (utkozesek.length) window.szinkron.utkozesJelez(utkozesek);
+    // ami csak nálunk van meg, azt még fel kell küldeni
+    if (kanon(window.szinkron.allapot()[kulcs]) !== tavoliKanon) jelolPiszkos(kulcs);
   };
   // jelzés, hogy van bevárt változás (a fejléc mentésjelzője mellett)
   function jelzoUj(){ if (window.jelzoVarakozik) window.jelzoVarakozik(); }
@@ -5352,7 +5265,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // ahol nem az első vezérlő a helyes kezdőfókusz (a lightboxban a törlés az első)
   const KEZDO = { lightbox: "#lbBezar" };
   // élő régiók: ezeket nem tesszük inaktívvá, különben elhallgatnak
-  const INERT_KIVETEL = new Set(["jelzesSav", "tooltip"]);
+  const INERT_KIVETEL = new Set(["jelzesSav", "utkozesSav", "tooltip"]);
   const verem = [], honnan = new Map();
   function hatterAllit(){
     const felso = verem[verem.length - 1] || null;
@@ -5516,8 +5429,192 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     return e;
   }
 
+  // ---------- háromutas összefésülés ----------
+  // Három állapotot vetünk össze: amiből ez a lap kiindult (alap), ami most a lapon
+  // van (helyi), és ami a szerveren van (tavoli). Amit csak az egyik oldal írt át
+  // (a szándékos törlést is), az érvényesül. Ha ugyanazt a mezőt mindketten eltérően
+  // írták át, a már elmentett érték marad, és a felhasználó üzenetet kap róla:
+  // elmentett adat soha nem íródik felül szó nélkül.
+  const ures = v => v == null || v === "" || v === false;
+  const azonos = (a, b) => (ures(a) && ures(b)) || kanon(a) === kanon(b);
+  const targy = v => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+  // kísérő mezők (ki, mikor): az eltérésük önmagában nem ütközés
+  const KISERO = new Set(["mod", "ki", "mikor", "modositva", "szamolva", "szamolta", "erkezes_datum", "atvette",
+    "keszletre_vezetve", "atnezve_ki", "atnezve_mikor", "inaktiv_ki", "inaktiv_mikor"]);
+  // ezek együtt értelmesek: ha a fő mező ütközik, a hozzá tartozók is a szerverről jönnek
+  const EGYUTT = { erkezett: ["erkezes_datum", "atvette", "allapot", "keszletre_vezetve"],
+    db: ["szamolva", "szamolta"], inaktiv: ["inaktiv_ok", "inaktiv_ki", "inaktiv_mikor"],
+    kezi_statusz: ["statusz"] };
+  function kepFesul(alap, helyi, tavoli){
+    const lista = x => Array.isArray(x) ? x : [], jel = k => k && (k.ut || k.adat);
+    const a = new Set(lista(alap).map(jel)), h = new Set(lista(helyi).map(jel)), t = new Set(lista(tavoli).map(jel));
+    return [...lista(tavoli).filter(k => !a.has(jel(k)) || h.has(jel(k))),
+            ...lista(helyi).filter(k => !a.has(jel(k)) && !t.has(jel(k)))];
+  }
+  // egy elem (tétel, készletsor, cikk-kiegészítés) mezőnkénti összefésülése
+  function elemFesul(alap, helyi, tavoli, jelent){
+    alap = targy(alap); helyi = targy(helyi);
+    const ki = { ...targy(tavoli) }, vitas = [], kihagy = new Set(["tetelek"]);
+    let utkozoPar = null;
+    const enyem = m => { if (helyi[m] === undefined) delete ki[m]; else ki[m] = helyi[m]; };
+    const atirtam = m => !azonos(alap[m], helyi[m]);
+    const utkozik = m => atirtam(m) && !azonos(alap[m], ki[m]) && !azonos(helyi[m], ki[m]);
+    const mezok = [...new Set([...Object.keys(alap), ...Object.keys(helyi), ...Object.keys(ki)])];
+    // a rendelés állapota számított mező, amíg valaki kézzel át nem állítja
+    if (utkozik("statusz") && !utkozik("kezi_statusz")){
+      kihagy.add("statusz");
+      if (atirtam("kezi_statusz")) enyem("statusz");
+    }
+    const tavoliElem = { ...ki };
+    // a mennyiség csak az egységével együtt értelmes (40 db nem 40 doboz)
+    const par = ["menny", "egyseg"], valtozott = x => par.some(m => !azonos(alap[m], x[m]));
+    if (valtozott(helyi) && valtozott(ki)){
+      par.forEach(m => kihagy.add(m));
+      if (par.some(m => !azonos(helyi[m], ki[m])))
+        utkozoPar = [helyi, tavoliElem].map(x => `${x.menny ?? ""} ${x.egyseg || ""}`.trim());
+    }
+    Object.keys(EGYUTT).filter(utkozik).forEach(m => {
+      vitas.push(m); kihagy.add(m); EGYUTT[m].forEach(x => kihagy.add(x));
+    });
+    mezok.filter(m => !kihagy.has(m) && !KISERO.has(m)).forEach(m => {
+      if (m === "kepek"){ ki.kepek = kepFesul(alap.kepek, helyi.kepek, ki.kepek); return; }
+      if (!atirtam(m)) return;
+      if (utkozik(m)) vitas.push(m); else enyem(m);
+    });
+    mezok.filter(m => !kihagy.has(m) && KISERO.has(m) && atirtam(m)).forEach(m => {
+      if (!utkozik(m) || (!vitas.length && !utkozoPar)) enyem(m);
+    });
+    if (utkozoPar) jelent("menny", ...utkozoPar);
+    vitas.forEach(m => jelent(m, helyi[m], tavoliElem[m]));
+    return ki;
+  }
+  // van-e az elemen érdemi (nem csak kísérő mezőt érintő) eltérés
+  function erdemiElteres(a, b){
+    a = targy(a); b = targy(b);
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].some(m => !KISERO.has(m) && !azonos(a[m], b[m]));
+  }
+  // Listák közös váza: mit kezdünk azzal, ami az egyik oldalon hiányzik.
+  function parosit(alap, helyi, tavoli, kulcsok, fesul, jelentTorles){
+    const ki = new Map();
+    kulcsok.forEach(k => {
+      const a = alap.get(k), h = helyi.get(k), t = tavoli.get(k);
+      if (h !== undefined && t !== undefined) ki.set(k, azonos(h, t) || (a !== undefined && azonos(a, h)) ? t : fesul(k, a, h, t));
+      else if (t !== undefined){                      // nálunk nincs meg
+        if (a === undefined) ki.set(k, t);             // a kolléga vette fel
+        else if (erdemiElteres(a, t)){ ki.set(k, t); jelentTorles(k, t, true); }
+      } else if (h !== undefined){                    // a szerveren nincs meg
+        if (a === undefined) ki.set(k, h);             // mi vettük fel
+        else if (erdemiElteres(a, h)) jelentTorles(k, h, false);
+      }
+    });
+    return ki;
+  }
+  function fesul(kulcs, alap, helyi, tavoli){
+    const utkozesek = [];
+    const jel = (azonosito, elem) => (mezo, tied, maradt) =>
+      utkozesek.push({ kulcs, azonosito, nev: (elem && elem.nev) || "", mezo, tied, maradt });
+    const torles = (azonosito, elem, enTorolt) => jel(azonosito, elem)(enTorolt ? "torolted" : "toroltek", null, null);
+
+    if (kulcs === "tetelek" || kulcs === "leadott"){
+      const naplo = kulcs === "leadott", sor = x => Array.isArray(x) ? x : [];
+      // a sorszám újra kiosztható, ezért a cikkszám is az azonosító része
+      const kod = t => t.id + "|" + (naplo ? "" : t.kod || "");
+      const terkep = l => new Map(sor(l).map(x => [kod(x), x]));
+      const a = terkep(alap), h = terkep(helyi), t = terkep(tavoli);
+      // két lapon egyszerre felvett, azonos sorszámú, de különböző tétel: új sorszám
+      let kov = Math.max(0, ...[...sor(helyi), ...sor(tavoli)].map(x => +x.id || 0));
+      const tavoliId = new Set(sor(tavoli).map(x => String(x.id)));
+      const ujak = [];
+      [...h].forEach(([k, x]) => {
+        if (a.has(k)) return;
+        if (t.has(k) && azonos(x, t.get(k))) return;
+        h.delete(k);
+        ujak.push(tavoliId.has(String(x.id)) ? { ...x, id: ++kov } : x);
+      });
+      const ki = parosit(a, h, t, [...new Set([...t.keys(), ...h.keys()])], (k, ae, he, te) => {
+        if (!naplo) return elemFesul(ae, he, te, jel(te.id, te));
+        const r = elemFesul(ae, he, te, jel(te.id, { nev: "rendelés, " + (te.igenylo || "névtelen") }));
+        const tk = x => x.id + "|" + (x.kod || ""), tt = x => new Map(sor(targy(x).tetelek).map(y => [tk(y), y]));
+        const ta = tt(ae), th = tt(he);
+        r.tetelek = sor(te.tetelek).map(y => th.has(tk(y)) ? elemFesul(ta.get(tk(y)), th.get(tk(y)), y, jel(te.id, y)) : y);
+        // ha tőlünk végül semmi nem került be, az "utoljára módosította" se mi legyünk
+        if (!erdemiElteres(te, r)) r.mod = te.mod;
+        // az összesített állapot a két oldal együttes beérkezéséből számolódik újra
+        const beerkezes = x => sor(targy(x).tetelek).map(y => [y.id, y.erkezett ?? null]);
+        if (window.szinkron.statuszUjra && azonos(ae && ae.kezi_statusz, r.kezi_statusz)
+            && !azonos(beerkezes(te), beerkezes(r))) window.szinkron.statuszUjra(r);
+        return r;
+      }, (k, x, en) => torles(x.id, naplo ? { nev: "rendelés, " + (x.igenylo || "névtelen") } : x, en));
+      const ertek = [...ujak, ...ki.values()];
+      if (naplo) ertek.sort((x, y) => String(y.mikor || "").localeCompare(String(x.mikor || "")));
+      return { ertek, utkozesek };
+    }
+
+    const [a, h, t] = [alap, helyi, tavoli].map(x => new Map(Object.entries(targy(x))));
+    const mind = [...new Set([...t.keys(), ...h.keys()])];
+    if (kulcs === "hasznalat"){                        // számláló: a növekmények összeadódnak
+      return { utkozesek, ertek: Object.fromEntries(mind.map(k =>
+        [k, Math.max(0, (+t.get(k) || 0) + (+h.get(k) || 0) - (+a.get(k) || 0))])) };
+    }
+    if (kulcs === "cikk_kepek"){
+      return { utkozesek, ertek: Object.fromEntries(mind.map(k => [k, kepFesul(a.get(k), h.get(k), t.get(k))])
+        .filter(([, v]) => v.length)) };
+    }
+    const ki = parosit(a, h, t, mind, (k, ae, he, te) => {
+      if (kulcs !== "arak") return elemFesul(ae, he, te, jel(k, te));
+      // az ár a forrásával és a dátumával együtt értelmes, ezért egyben marad
+      if (azonos(ae, te)) return he;
+      if (!azonos(he.ar, te.ar)) jel(k, te)("ar", he.ar, te.ar);
+      return te;
+    }, torles);
+    return { ertek: Object.fromEntries(ki), utkozesek };
+  }
+
   // közös csatolófelület az app felé (az appStart tölti fel a végén)
-  window.szinkron = { utolso: {}, allapot: null, alkalmaz: null, kanon, normalizal };
+  // utolso: a szerver legutóbb átvett állapota szakaszonként, ez az összefésülés alapja
+  window.szinkron = { utolso: {}, allapot: null, alkalmaz: null, kanon, normalizal, fesul };
+  // Nyitva hagyott űrlap mentése: csak az megy fel, amit az űrlapon tényleg átírtak,
+  // a nyitás óta érkezett más módosítás megmarad.
+  window.szinkron.urlapFesul = (kulcs, azonosito, nyitaskor, urlap, mostani) => {
+    const utkozesek = [];
+    const ertek = elemFesul(nyitaskor, { ...targy(nyitaskor), ...urlap }, mostani, (mezo, tied, maradt) =>
+      utkozesek.push({ kulcs, azonosito, nev: (mostani && mostani.nev) || "", mezo, tied, maradt }));
+    if (utkozesek.length) window.szinkron.utkozesJelez(utkozesek);
+    return ertek;
+  };
+
+  // ---------- ütközés: látható üzenet, ami nem tűnik el magától ----------
+  const MEZO_NEV = { erkezett: "érkezett mennyiség", allapot: "tétel állapota", kovetes: "követési megjegyzés",
+    statusz: "rendelés állapota", kezi_statusz: "rendelés állapota", sap_bizonylat: "SAP bizonylatszám",
+    megjegyzes: "megjegyzés", menny: "mennyiség", egyseg: "egység", megj: "megjegyzés", surgos: "sürgős jelölés",
+    db: "készleten", napi: "napi fogyás", minimum: "minimum", hely: "hely", lejarat: "lejárat", ar: "ár",
+    klinikai_nev: "klinikai név", gyarto: "gyártó", gyartoi_cikkszam: "gyártói cikkszám", kiszereles: "kiszerelés",
+    kef: "KEF jelölés", min_rendelheto: "legkisebb rendelhető mennyiség", inaktiv: "inaktív jelölés", inaktiv_ok: "inaktiválás oka",
+    nev: "megnevezés", uj_kiszereles: "kiszerelés", uj_forgalmazo: "gyártó vagy forgalmazó", uj_cikkszam: "cikkszám",
+    uj_indok: "mire kell", uj_surgos_ok: "sürgősség oka" };
+  const HOL = { tetelek: "igénylista", leadott: "rendelésnapló", keszlet: "készlet", arak: "árak", cikk_mod: "cikk adatlapja" };
+  const ertekSzoveg = v => ures(v) ? "üres" : v === true ? "bejelölve" : typeof v === "object" ? "más adat" : String(v);
+  function utkozesSzoveg(u){
+    const nev = u.nev || (window.szinkron.cikkNev && window.szinkron.cikkNev(u.azonosito)) || String(u.azonosito);
+    const eleje = `${nev} (${HOL[u.kulcs] || u.kulcs})`;
+    if (u.mezo === "torolted") return { nev, resz: `${eleje}: levetted, de közben más módosította, ezért megmaradt. Ha tényleg nem kell, vedd le újra.` };
+    if (u.mezo === "toroltek") return { nev, resz: `${eleje}: közben más levette vagy leadta, ezért a te módosításod nem került be.` };
+    return { nev, resz: `${eleje}, ${MEZO_NEV[u.mezo] || u.mezo}: a kollégád értéke maradt (${ertekSzoveg(u.maradt)}), a tiéd nem került be (${ertekSzoveg(u.tied)}).` };
+  }
+  window.szinkron.utkozesJelez = lista => {
+    const sav = document.getElementById("utkozesSav"), ul = document.getElementById("utkozesLista");
+    lista.forEach(u => {
+      const { nev, resz } = utkozesSzoveg(u);
+      const li = document.createElement("li"); li.textContent = resz; ul.appendChild(li);
+      if (window.esemenyIr) window.esemenyIr("ütközés", nev, resz);
+    });
+    sav.hidden = false;
+  };
+  const utkozesGomb = document.getElementById("utkozesRendben");
+  if (utkozesGomb) utkozesGomb.onclick = () => {
+    document.getElementById("utkozesSav").hidden = true;
+    document.getElementById("utkozesLista").textContent = "";
+  };
 
   const piszkosSzakaszok = new Set();
   const jelzo = document.getElementById("szinkronJelzo");
@@ -5557,7 +5654,6 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     }
   }
   // ha közben más módosított, de épp gépelünk: a frissítés a mező elhagyása után jön
-  window.szinkron.piszkosE = kulcs => piszkosSzakaszok.has(kulcs);
   // a fókuszvédelem feloldása után a félretett mentésnek el kell indulnia
   window.mentesUjra = () => {
     if (!piszkosSzakaszok.size){ jelzoAllit("kesz"); return; }
@@ -5571,12 +5667,115 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     jelzo.title = "Valaki más módosított ugyanezen a listán. Amint kilépsz a mezőből, megjelenik a változása.";
   };
   // hálózat visszatérésekor azonnal próbálkozunk a mentéssel
-  window.addEventListener("online", () => {
+  window.addEventListener("online", async () => {
+    await allapotFrissit();
     if (piszkosSzakaszok.size) mentesMost(); else jelzoAllit("kesz");
+  });
+  // alvásból vagy háttérből visszatérő lap: előbb megnézzük, mi változott közben
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") allapotFrissit();
   });
   window.addEventListener("offline", () => jelzoAllit("hiba"));
 
   // ---------- mentés: szakaszonként, csak ami változott ----------
+  // Minden mentés megmondja, a szerver melyik állapotából indult ki. A szerver csak
+  // akkor írja be, ha azóta senki nem mentett, különben előbb összefésülünk.
+  const verziok = {};      // szakasz -> az átvett szerverállapot időbélyege
+  const elkuldott = {};    // szakasz -> elküldött, de vissza nem igazolt állapot
+  const felretett = new Map();   // mentés közben érkezett távoli állapotok
+  let uton = null;         // épp mentés alatt álló szakasz
+  // mikroszekundum pontos összehasonlítás, a két csatorna eltérő írásmódja mellett is
+  const verzioSzam = v => {
+    const m = /^(.+?:\d\d)(?:\.(\d+))?([+-]\d\d(?::?\d\d)?|Z)?$/.exec(String(v || "").replace(" ", "T"));
+    if (!m) return null;
+    const zona = !m[3] ? "Z" : /^[+-]\d\d$/.test(m[3]) ? m[3] + ":00" : m[3];
+    const ms = Date.parse(m[1] + zona);
+    return Number.isFinite(ms) ? ms * 1000 + +((m[2] || "") + "000000").slice(0, 6) : null;
+  };
+  window.szinkron.verzioKezd = v => Object.assign(verziok, v);
+  // az app jelzi vissza, amikor egy távoli állapot ténylegesen a lapra került
+  window.szinkron.atvett = (kulcs, ertek, verzio) => {
+    window.szinkron.utolso[kulcs] = kanon(ertek);
+    verziok[kulcs] = verzio;
+  };
+  function atvesz(kulcs, ertek, verzio){
+    // a saját, vissza nem igazolt mentésünk nem ütközés, hanem az új kiindulópont
+    if (elkuldott[kulcs] && kanon(ertek) === elkuldott[kulcs]) window.szinkron.utolso[kulcs] = elkuldott[kulcs];
+    delete elkuldott[kulcs];
+    window.szinkron.alkalmaz(kulcs, normalizal(kulcs, ertek), verzio);
+  }
+  function tavoliErkezett(kulcs, ertek, verzio){
+    if (uton === kulcs){ felretett.set(kulcs, { ertek, verzio }); return; }
+    const uj = verzioSzam(verzio), megvan = verzioSzam(verziok[kulcs]);
+    if (uj !== null && uj === megvan) return;                        // saját visszhang
+    if (uj === null || (megvan !== null && uj < megvan)){ allapotFrissit(); return; }
+    atvesz(kulcs, ertek, verzio);
+  }
+  // A szerver állapotának újraolvasása: csak azt a szakaszt töltjük le, ami változott.
+  async function allapotFrissit(){
+    if (!window.szinkron.alkalmaz || !PROFIL) return;
+    const { data, error } = await supa.from("munka_allapot").select("kulcs, frissitve");
+    if (error || !data) return;
+    const kell = data.filter(s => verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])).map(s => s.kulcs);
+    if (!kell.length) return;
+    const elotte = { ...verziok };
+    const { data: sorok } = await supa.from("munka_allapot").select("kulcs, ertek, frissitve").in("kulcs", kell);
+    (sorok || []).forEach(s => {
+      if (uton === s.kulcs || verziok[s.kulcs] !== elotte[s.kulcs]) return;   // közben mentettünk: annál frissebbet nem tudunk
+      if (verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])) atvesz(s.kulcs, s.ertek, s.frissitve);
+    });
+  }
+  // Egy szakasz mentése. Visszatérés: null = mentve vagy várakozik, különben a hiba.
+  async function szakaszMent(kulcs){
+    for (let kor = 0; kor < 6; kor++){
+      if (window.szinkron.varakozik && window.szinkron.varakozik(kulcs)){ piszkosSzakaszok.add(kulcs); return null; }
+      const s = kanon(window.szinkron.allapot()[kulcs]);
+      if (s === window.szinkron.utolso[kulcs]) return null;
+      piszkosSzakaszok.delete(kulcs);
+      const verzio = verziok[kulcs], ertek = JSON.parse(s);
+      uton = kulcs; elkuldott[kulcs] = s;
+      let valasz, friss = null;
+      try {
+        // a frissitette mezőbe a szerver írja a nevet, a kiinduló állapot jelzését
+        // csak az elavult lapokat kiszűrő trigger olvassa (db/supabase_v6_verziovedelem.sql)
+        valasz = verzio
+          ? await supa.from("munka_allapot").update({ ertek, frissitette: "alap:" + verzio })
+              .eq("kulcs", kulcs).eq("frissitve", verzio).select("frissitve")
+          : await supa.from("munka_allapot").insert({ kulcs, ertek, frissitette: PROFIL.nev }).select("frissitve");
+        const sikeres = !valasz.error && valasz.data && valasz.data.length === 1;
+        if (sikeres){
+          window.szinkron.utolso[kulcs] = s; verziok[kulcs] = valasz.data[0].frissitve; delete elkuldott[kulcs];
+        } else {
+          // a naplóvédelem elutasítása és a közben történt mentés is friss állapotot kér
+          const naplovedelem = valasz.error && String(valasz.error.message || "").includes("szuperadmin");
+          if (valasz.error && valasz.error.code !== "23505" && !naplovedelem) return valasz.error;
+          friss = await supa.from("munka_allapot").select("ertek, frissitve").eq("kulcs", kulcs).maybeSingle();
+          if (friss.error) return friss.error;
+          if (naplovedelem){
+            // nálunk hiányzó rendelés: nem törlésnek vesszük, hanem visszatöltjük
+            const megvan = new Set(window.szinkron.allapot().leadott.map(b => String(b.id)));
+            window.szinkron.utolso[kulcs] = kanon(JSON.parse(window.szinkron.utolso[kulcs] || "[]").filter(b => megvan.has(String(b.id))));
+            delete elkuldott[kulcs];
+          } else if (friss.data && verzioSzam(friss.data.frissitve) === verzioSzam(verzio))
+            return { message: "A szerver nem fogadta el a mentést" };
+        }
+      } finally { uton = null; }
+      if (friss){
+        if (!friss.data) delete verziok[kulcs];        // a sor eltűnt: a következő kör újra beszúrja
+        else {
+          const f = felretett.get(kulcs);
+          const ujabb = f && f.ertek && verzioSzam(f.verzio) > verzioSzam(friss.data.frissitve) ? f : null;
+          felretett.delete(kulcs);
+          if (ujabb) atvesz(kulcs, ujabb.ertek, ujabb.verzio); else atvesz(kulcs, friss.data.ertek, friss.data.frissitve);
+        }
+        continue;
+      }
+      const f = felretett.get(kulcs);
+      if (f){ felretett.delete(kulcs); tavoliErkezett(kulcs, f.ertek, f.verzio); }
+      return null;
+    }
+    return { message: "Túl sok egyidejű mentés" };
+  }
   let idozito = null, fut = false, ujraKell = false;
   window.szinkronMentes = (kulcs) => {
     if (kulcs) piszkosSzakaszok.add(kulcs); else SZAKASZOK.forEach(k => piszkosSzakaszok.add(k));
@@ -5588,42 +5787,13 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     fut = true;
     try {
       const valtozasJelzo = window.valtozasAllapot ? window.valtozasAllapot() : 0;
-      const allapot = window.szinkron.allapot();
-      // amelyik szakaszra épp várakozó távoli frissítés van, azt most kihagyjuk,
-      // különben a saját mentésünk visszaírná a kolléga módosítása előtti állapotot
-      const varakozo = k => window.szinkron.varakozik && window.szinkron.varakozik(k);
-      const vizsgalt = (piszkosSzakaszok.size ? [...piszkosSzakaszok] : SZAKASZOK).filter(k => !varakozo(k));
-      [...piszkosSzakaszok].forEach(k => { if (!varakozo(k)) piszkosSzakaszok.delete(k); });
-      const sorok = [];
-      for (const kulcs of vizsgalt){
-        const s = kanon(allapot[kulcs]);
-        if (s !== window.szinkron.utolso[kulcs]) sorok.push({ kulcs, ertek: JSON.parse(s), frissitette: PROFIL.nev });
-      }
       // Szakaszonként külön kérés: ha az egyik elhasal (pl. a napló szerveroldali
       // védelme), a többi akkor is felmegy, és csak a hibás marad mentendőnek.
       let hiba = null;
-      for (const r of sorok){
-        // a saját visszhang kiszűréséhez a küldés ELŐTT rögzítjük az állapotot,
-        // különben lassú hálózaton a realtime esemény előbb ér be, mint a válasz
-        const elozo = window.szinkron.utolso[r.kulcs];
-        window.szinkron.utolso[r.kulcs] = kanon(r.ertek);
-        const { error } = await supa.from("munka_allapot").upsert(r);
-        if (!error && window.helyiValtozasTorol) window.helyiValtozasTorol(r.kulcs);
-        if (error){
-          window.szinkron.utolso[r.kulcs] = elozo;
-          piszkosSzakaszok.add(r.kulcs);
-          hiba = error;
-          // A naplóvédelem akkor szólal meg, ha nálunk kevesebb blokk van, mint a
-          // szerveren (pl. leszakadt realtime után). Ilyenkor beolvassuk a friss
-          // állapotot, összefésüljük, és a következő kör már átmegy.
-          if (String(error.message || "").includes("szuperadmin")){
-            const { data } = await supa.from("munka_allapot").select("ertek").eq("kulcs", r.kulcs).single();
-            if (data && window.szinkron.alkalmaz){
-              window.szinkron.utolso[r.kulcs] = kanon(data.ertek);
-              window.szinkron.alkalmaz(r.kulcs, data.ertek);
-            }
-          }
-        }
+      for (const kulcs of (piszkosSzakaszok.size ? [...piszkosSzakaszok] : SZAKASZOK)){
+        piszkosSzakaszok.delete(kulcs);
+        const e = await szakaszMent(kulcs);
+        if (e){ piszkosSzakaszok.add(kulcs); hiba = e; }
       }
       if (hiba) throw hiba;
       if (piszkosSzakaszok.size){
@@ -5644,26 +5814,15 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   }
 
   // ---------- realtime: mások módosításainak átvétele ----------
+  let rtEl = false;
   function realtimeIndit(){
     supa.channel("munka_allapot_valtozas")
       .on("postgres_changes", { event: "*", schema: "public", table: "munka_allapot" }, p => {
         const kulcs = p.new && p.new.kulcs, ertek = p.new && p.new.ertek;
         if (!kulcs || !window.szinkron.alkalmaz) return;
-        if (ertek === undefined || ertek === null){
-          // a sor túl nagy volt a realtime csatornának: beolvassuk a szerverről
-          supa.from("munka_allapot").select("ertek").eq("kulcs", kulcs).single().then(({ data }) => {
-            if (!data) return;
-            const sk = kanon(data.ertek);
-            if (sk === window.szinkron.utolso[kulcs]) return;
-            window.szinkron.utolso[kulcs] = sk;
-            window.szinkron.alkalmaz(kulcs, normalizal(kulcs, data.ertek));
-          });
-          return;
-        }
-        const s = kanon(ertek);
-        if (s === window.szinkron.utolso[kulcs]) return;   // saját visszhang
-        window.szinkron.utolso[kulcs] = s;
-        window.szinkron.alkalmaz(kulcs, normalizal(kulcs, ertek));
+        // ha a sor túl nagy volt a realtime csatornának, a szerverről olvassuk be
+        if (ertek === undefined || ertek === null){ allapotFrissit(); return; }
+        tavoliErkezett(kulcs, ertek, p.new.frissitve);
       })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "uzenet" }, p => {
         if (!p.new) return;
@@ -5702,7 +5861,14 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         if (!window.ESEMENYEK.some(e => e.id === p.new.id)) window.ESEMENYEK.unshift(p.new);
         if (window.esemenyFrissult) window.esemenyFrissult();
       })
-      .subscribe();
+      // Minden (újra)csatlakozáskor beolvassuk, ami a kiesés alatt történt: a csatorna
+      // a kimaradt eseményeket nem pótolja.
+      .subscribe(allapot => {
+        rtEl = allapot === "SUBSCRIBED";
+        if (rtEl) allapotFrissit();
+      });
+    // ha a csatorna tartósan nem él (pl. a hálózat tiltja), percenként ránézünk
+    setInterval(() => { if (!rtEl && document.visibilityState === "visible") allapotFrissit(); }, 60000);
   }
 
   // ---------- jelenlét: ki van most belépve ----------
@@ -5906,8 +6072,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       PROFIL = profil;
       const { data: kat, error: kHiba } = await supa.from("katalogus").select("ertek").eq("id", 1).single();
       if (kHiba) throw kHiba;
-      const { data: munkak, error: mHiba } = await supa.from("munka_allapot").select("kulcs, ertek");
+      const { data: munkak, error: mHiba } = await supa.from("munka_allapot").select("kulcs, ertek, frissitve");
       if (mHiba) throw mHiba;
+      (munkak || []).forEach(s => window.szinkron.verzioKezd({ [s.kulcs]: s.frissitve }));
       const MENTETT = {};
       (munkak || []).forEach(s => { MENTETT[s.kulcs] = normalizal(s.kulcs, s.ertek); });
       const { data: uzik } = await supa.from("uzenet").select("*").order("letrehozva", { ascending: false }).limit(500);
@@ -6094,16 +6261,19 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       if (!confirm(`Visszaállítod a(z) ${mit} állapotát erre: ${pIdo(p.mikor)}?\n\n`
         + `A mostani állapotról is készül visszaállítási pont, tehát ez sem végleges.`)) return;
       b.disabled = true; b.textContent = "Visszaállítás...";
-      const { error: hiba } = await supa.from("munka_allapot")
-        .upsert({ kulcs: p.kulcs, ertek: p.ertek, frissitette: PROFIL.nev });
-      if (hiba){ alert("A visszaállítás nem sikerült. Próbáld meg még egyszer."); console.error(hiba);
+      // a legfrissebb állapotra állunk rá, hogy a visszaállítás is verziózott mentés legyen
+      const { data: mostani } = await supa.from("munka_allapot").select("frissitve").eq("kulcs", p.kulcs).maybeSingle();
+      const { data: kesz, error: hiba } = mostani
+        ? await supa.from("munka_allapot").update({ ertek: p.ertek, frissitette: "alap:" + mostani.frissitve })
+            .eq("kulcs", p.kulcs).eq("frissitve", mostani.frissitve).select("frissitve")
+        : { data: null, error: { message: "nem olvasható a mostani állapot" } };
+      if (hiba || !kesz || !kesz.length){ alert("A visszaállítás nem sikerült. Próbáld meg még egyszer."); console.error(hiba);
         b.disabled = false; b.textContent = "Visszaállítás"; return; }
       if (window.szinkron && window.szinkron.alkalmaz){
         // a normalizáláson át kell mennie, különben a régi mentésből hibás
         // azonosítók vagy típusok kerülnének vissza
         const tiszta = normalizal(p.kulcs, p.ertek);
-        window.szinkron.utolso[p.kulcs] = kanon(tiszta);
-        window.szinkron.alkalmaz(p.kulcs, tiszta);
+        window.szinkron.alkalmaz(p.kulcs, tiszta, kesz[0].frissitve);
       }
       if (window.esemenyIr) window.esemenyIr("visszaállítás", mit, `visszaállítva erre: ${pIdo(p.mikor)}`);
       if (window.jelzesH) window.jelzesH(`A(z) ${mit} visszaállítva. A többiek felületén is megjelenik.`);
