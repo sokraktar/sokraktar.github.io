@@ -1314,7 +1314,7 @@ mark{background:#FDF3DF;color:inherit;padding:0 1px;border-radius:3px;font-weigh
     <button class="gomb" id="lbBezar">Bezárás</button>
   </div>
 </div>
-<footer>Sürgősségi Orvostani Klinika · Semmelweis Egyetem · belső használatra · v3.9</footer>
+<footer>Sürgősségi Orvostani Klinika · Semmelweis Egyetem · belső használatra · v3.10</footer>
 <script>
 // Az app belépés után indul: az adatokat és a közös munkaállapotot a szerverről kapja.
 window.appStart = function(ADAT, MENTETT, PROFIL){
@@ -1389,7 +1389,7 @@ function cikkThumb(kod, meret){
   let akt = null;
   window.lightboxNyit = (kod, idx) => {
     const k = (CIKK_KEPEK[kod]||[])[idx]; if (!k) return;
-    akt = {kod, idx};
+    akt = { kod, jel: k.ut || k.adat };     // nem a sorszám: az közben elcsúszhat
     lb.querySelector("img").src = kepUrl(k);
     lb.querySelector(".cim").textContent = k.nev || kod;
     lb.classList.add("nyitva");
@@ -1399,9 +1399,11 @@ function cikkThumb(kod, meret){
   document.getElementById("lbTorol").onclick = () => {
     if (!akt) return;
     if (confirm("Biztosan törlöd ezt a fotót a cikkről?")){
-      const torolt = CIKK_KEPEK[akt.kod][akt.idx];
-      if (torolt && torolt.ut && window.fotoTorol) window.fotoTorol(torolt.ut);
-      CIKK_KEPEK[akt.kod].splice(akt.idx, 1);
+      const idx = (CIKK_KEPEK[akt.kod] || []).findIndex(k => (k.ut || k.adat) === akt.jel);
+      if (idx < 0){ lb.classList.remove("nyitva"); jelzes("Ezt a fotót közben már törölték."); return; }
+      const torolt = CIKK_KEPEK[akt.kod][idx];
+      if (torolt.ut && window.fotoTorol) window.fotoTorol(torolt.ut);
+      CIKK_KEPEK[akt.kod].splice(idx, 1);
       if (!CIKK_KEPEK[akt.kod].length) delete CIKK_KEPEK[akt.kod];
       if (window.esemenyIr) window.esemenyIr("fotó", akt.kod, "fotó törölve");
       lb.classList.remove("nyitva");
@@ -1555,6 +1557,24 @@ function jelzes(szoveg, tipus){
   sav.hidden = false;
   setTimeout(() => { sav.textContent = szoveg; }, 20);
   jelzesIdozito = setTimeout(() => { sav.hidden = true; sav.textContent = ""; }, 4000);
+}
+// Cikkadatok visszavonása: csak azt a mezőt állítjuk vissza, amit a művelet írt, és csak
+// akkor, ha azóta senki nem írta át. Így a kolléga közben beírt adata megmarad.
+// regi: a művelet előtti, irt: a művelet utáni bejegyzések másolata (kód szerint).
+const modMasolat = (mod, kodok) => JSON.parse(JSON.stringify(Object.fromEntries(kodok.map(k => [k, mod[k] || null]))));
+function modVissza(mod, regi, irt){
+  const azonos = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  Object.keys(regi).forEach(kod => {
+    if (irt[kod] && !mod[kod]) return;                  // közben más törölte a bejegyzést
+    const r = regi[kod] || {}, i = irt[kod] || {}, kesz = { ...mod[kod] };
+    new Set([...Object.keys(r), ...Object.keys(i)]).forEach(f => {
+      if (azonos(r[f], i[f]) || !azonos(kesz[f], i[f])) return;
+      if (f in r) kesz[f] = r[f]; else delete kesz[f];
+    });
+    const tartalom = Object.entries(kesz).some(([f, v]) => v && f !== "ki" && f !== "mikor");
+    if (tartalom || regi[kod]) mod[kod] = kesz;
+    else { delete mod[kod]; if (window.modTorlesJelH) window.modTorlesJelH(kod); }
+  });
 }
 let visszavonasIdozito = null;
 window.jelzesH = (szoveg, tipus) => jelzes(szoveg, tipus);
@@ -1856,6 +1876,7 @@ function tablaMotor(cfg){
       if (x==null) return 1; if (y==null) return -1;
       return (typeof x === "number" ? x-y : String(x).localeCompare(String(y),"hu")) * rendezIr;
     });
+    cfg.sorrend = sorok;                 // a teljes találati kör a látható sorrendben
     const lathato = sorok.slice(0, mutat);
     tbody.innerHTML = sorok.length
       ? lathato.map(cfg.sor).join("")
@@ -1895,7 +1916,7 @@ function tablaMotor(cfg){
   ir();
   return cfg;
 }
-const katJel = kt => `<span class="kat"><span class="pont" style="background:${KATSZIN[kt]||"#8B90A0"}"></span>${kt||"–"}</span>`;
+const katJel = kt => `<span class="kat"><span class="pont" style="background:${KATSZIN[kt]||"#8B90A0"}"></span>${esc(kt)||"–"}</span>`;
 
 // ---------- Cikktörzs nézet ----------
 (function(){
@@ -2065,11 +2086,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // ---------- kijelölés és tömeges inaktiválás ----------
   function kijelolesFrissit(){
     // a szűrésből kiesett kijelöléseket eldobjuk, hogy ne inaktiváljon olyat,
-    // amit a felhasználó már nem is lát
-    if (lathatoKodokCache.length){
-      const halmaz = new Set(lathatoKodokCache);
-      [...kijelolt].forEach(k => { if (!halmaz.has(k)) kijelolt.delete(k); });
-    }
+    // amit a felhasználó már nem is lát (akkor sem, ha a szűrésnek nincs találata)
+    const halmaz = new Set(lathatoKodokCache);
+    [...kijelolt].forEach(k => { if (!halmaz.has(k)) kijelolt.delete(k); });
     const db = kijelolt.size;
     tomegesSav.hidden = db === 0;
     document.getElementById("cikkKijeloltDb").textContent =
@@ -2164,9 +2183,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         + (inaktivra ? "\n\nA rendelésleadásnál nem fognak megjelenni, de itt bármikor visszakapcsolhatók."
                      : "\n\nÚjra megjelennek a rendelésleadás keresőjében."))) return;
     const most = new Date().toISOString();
-    // a művelet előtti állapot a visszavonáshoz
-    const elozoek = {};
-    kodok.forEach(k => { elozoek[k] = CIKK_MOD[k] ? JSON.parse(JSON.stringify(CIKK_MOD[k])) : null; });
+    const elozoek = modMasolat(CIKK_MOD, kodok);     // a művelet előtti állapot a visszavonáshoz
     kodok.forEach(kod => {
       const m = CIKK_MOD[kod] || (CIKK_MOD[kod] = {});
       if (inaktivra){
@@ -2181,6 +2198,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         delete CIKK_MOD[kod];
       mezoJel(kod);
     });
+    const irt = modMasolat(CIKK_MOD, kodok);
     piszkosJel();
     naploz(inaktivra ? "cikkek inaktiválása" : "cikkek visszakapcsolása",
            num(kodok.length) + " cikk", inaktivra ? ok : "újra használható");
@@ -2191,10 +2209,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     visszavonasFelajanl(
       `${num(kodok.length)} cikk ${inaktivra ? "inaktív lett" : "újra aktív"}.`,
       () => {
-        kodok.forEach(kod => {
-          if (elozoek[kod]) CIKK_MOD[kod] = elozoek[kod];
-          else { delete CIKK_MOD[kod]; if (window.modTorlesJelH) window.modTorlesJelH(kod); }
-        });
+        modVissza(CIKK_MOD, elozoek, irt);
         piszkosJel();
         naploz("visszavonás", num(kodok.length) + " cikk",
                inaktivra ? "az inaktiválás visszavonva" : "a visszakapcsolás visszavonva");
@@ -2252,8 +2267,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           : "")
       + `\n\nA többi adat változatlan marad, és a művelet visszavonható.`)) return;
     const most = new Date().toISOString();
-    const elozoek = {};
-    erintett.forEach(k => { elozoek[k] = CIKK_MOD[k] ? JSON.parse(JSON.stringify(CIKK_MOD[k])) : null; });
+    const elozoek = modMasolat(CIKK_MOD, erintett);
     erintett.forEach(kod => {
       const m = CIKK_MOD[kod] || (CIKK_MOD[kod] = {});
       m[mezo] = ertek;
@@ -2261,16 +2275,14 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       if (window.valtozasJelolH)
         [mezo, "ki", "mikor"].forEach(f => window.valtozasJelolH("cikk_mod", kod, f));
     });
+    const irt = modMasolat(CIKK_MOD, erintett);
     piszkosJel();
     naploz("tömeges kitöltés", num(erintett.length) + " cikk", TK_CIMKE[mezo] + ": " + ertek);
     sajatUjra(); if (window.cikkIndexUjra) window.cikkIndexUjra();
     tkErtek.value = "";
     kijelolesFrissit(); csipSzamok(); motor.frissit(); kepFrissitok.forEach(f => f());
     visszavonasFelajanl(`${TK_CIMKE[mezo]} beírva ${num(erintett.length)} cikkhez.`, () => {
-      erintett.forEach(kod => {
-        if (elozoek[kod]) CIKK_MOD[kod] = elozoek[kod];
-        else { delete CIKK_MOD[kod]; if (window.modTorlesJelH) window.modTorlesJelH(kod); }
-      });
+      modVissza(CIKK_MOD, elozoek, irt);
       piszkosJel();
       naploz("visszavonás", num(erintett.length) + " cikk", "a tömeges kitöltés visszavonva");
       sajatUjra(); if (window.cikkIndexUjra) window.cikkIndexUjra();
@@ -2292,6 +2304,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       // ugyanaz a visszaesési sorrend, mint a felületen: kézi adat, aztán a SAP-ból
       // ismert termékadat, különben marad üresen
       const t0 = (ADAT.termekek[r.kod] || [])[0] || {};
+      // az árnál is: kézi, árajánlat, gazdasági tábla, SAP rendelés
+      const [ar, arForras] = [[m.ar, "kézi"], [window.ajanlatArH ? window.ajanlatArH(r.kod) : null, "árajánlat"],
+        [r.gazd_ar, "gazdasági tábla"], [r.utolso_ar, "SAP rendelés"]].find(([a]) => a > 0) || ["", ""];
       sorok.push([
         r.sajat ? "kézi cikk" : r.kod,
         r.nev || r.klinikai_nev || "",
@@ -2301,8 +2316,8 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         m.gyarto || t0.forgalmazo || r.szallito || "",
         m.gyartoi_cikkszam || (t0.cikkszam && t0.cikkszam !== "-" ? t0.cikkszam : ""),
         m.kiszereles || t0.kiszereles || "",
-        (m.ar != null ? m.ar : (r.utolso_ar != null ? r.utolso_ar : "")),
-        m.ar != null ? "kézi" : (r.gazd_ar != null ? "gazdasági tábla" : (r.utolso_ar != null ? "SAP rendelés" : "")),
+        ar,
+        arForras,
         r.n_rendeles || 0,
         r.utolso || "",
         r.menny_12ho != null ? r.menny_12ho : "",
@@ -2391,7 +2406,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // a Mentés és következő ehhez fordul: a jelenlegi szűrt és rendezett lista szerint
   // adja meg a következő cikkszámot, tehát a munkalista sorrendjében lehet végigmenni
   window.adatlapKovetkezo = kod => {
-    const sorrend = lathatoKodokCache;
+    const sorrend = motor.sorrend.map(r => r.kod);      // ahogy a táblázatban látszik
     const i = sorrend.indexOf(kod);
     if (i < 0) return sorrend[0] || null;
     return sorrend[i + 1] || null;
@@ -2490,6 +2505,8 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const arany = c.utolso_ar / c.tipikus_ar;
     return arany >= 3 || arany <= 1 / 3;
   };
+  // a Cikktörzs Excel-exportja külön zárványban van, ezért átjáró kell hozzá
+  window.ajanlatArH = kod => MUNKA.arak[kod]?.ar ?? null;
   const arE = kod => {
     const kezi = modE(kod).ar;                       // az adatlapon megadott pontos ár
     if (kezi != null && kezi > 0) return kezi;
@@ -2503,7 +2520,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   const arJelzes = kod => {
     const m = modE(kod);
     if (m.ar != null && m.ar > 0) return ` (kézzel megadva${m.ki ? ": " + esc(m.ki) : ""})`;
-    if (MUNKA.arak[kod]) return ` (árajánlatból, ${dat(String(MUNKA.arak[kod].datum||"").slice(0,10))})`;
+    if (MUNKA.arak[kod]) return ` (árajánlatból, ${esc(dat(String(MUNKA.arak[kod].datum||"").slice(0,10)))})`;
     const c = CIKK[kod] || {};
     if (c.gazd_ar > 0) return ` (gazdasági táblából${c.gazd_ar_datum ? ", " + String(c.gazd_ar_datum).slice(0,4) : ""})`;
     if (kiugroAr(kod)) return ` (tipikus ár ${c.ar_pontok} rendelésből, a legutóbbi ${ft(c.utolso_ar)} kiugró)`;
@@ -2512,15 +2529,17 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const szoras = c.ar_szoras ? ` · az ár ingadozik: ${ft(c.ar_szoras[0])} és ${ft(c.ar_szoras[1])} között` : "";
     return (regi ? ` (SAP rendelésből, ${ev})` : " (SAP rendelésből)") + szoras;
   };
-  // egy tétel becsült nettó értéke: ha rendelési egységben (pl. dobozban)
-  // adták meg, a darabra vetített árral számol
+  // Egy tétel becsült nettó értéke. Az ár az SAP egységére szól, ami hol a darab, hol maga a
+  // doboz (az SAP-ban 30 "DB" betegalátét 30 doboz). Nincs becslés, ha a kért mennyiség erre
+  // nem számolható át (12 karton, ismeretlen kiszereléssel), és akkor sem, ha az eredmény a
+  // cikk átlagos SAP-rendelésének legalább tízszerese: ott az ár és a mennyiség más egységben
+  // van (4000 darab a doboz árával szorozva), és a tévedés akár százszoros is lehet.
   function arErtek(t){
     const ar = t.kod ? arE(t.kod) : null;
     if (!ar) return null;
-    const alap = norm((CIKK[t.kod] || {}).egyseg || "db");
-    const db = osszDarab(t.kod, t.menny, t.egyseg);
-    if (/^(db|darab)/.test(alap) && db) return ar * db;
-    return ar * (t.menny || 0);
+    const c = CIKK[t.kod] || {}, szokott = c.n_rendeles > 0 ? c.ossz_ertek / c.n_rendeles : 0;
+    const menny = egysegbe(t.kod, t.menny || 0, t.egyseg, sapEgysege(t.kod, t.egyseg));
+    return menny === null || (szokott > 0 && ar * menny >= 10 * szokott) ? null : ar * menny;
   }
 
   // ---------- cikk-kereső (fókusz: orvostechnikai fogyóanyag) ----------
@@ -2667,6 +2686,35 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const e = norm(egyseg || ""), cs = norm(k.egysegNev);
     if (e.length < 2) return false;
     return cs.startsWith(e) || e.startsWith(cs);
+  }
+  // Azonos cikk összevonása: a mennyiség csak közös egységben adódhat össze. Ismert
+  // kiszerelésnél átszámolunk (4 db/karton: 8 DB = 2 karton), különben null.
+  const egysegTo = e => {
+    const s = norm(e || "db").trim().replace(/\.+$/, "");
+    return { darab: "db", csm: "csomag", tmb: "tomb" }[s] || norm(EGYSEG_ROVIDITES[s] || s);
+  };
+  function egysegbe(kod, menny, egyseg, cel){
+    const e = egysegTo(egyseg), c = egysegTo(cel);
+    const eCsomag = csomagbanVan(kod, egyseg), cCsomag = csomagbanVan(kod, cel);
+    if (e === c || (eCsomag && cCsomag)) return menny;
+    const k = eCsomag || cCsomag ? kiszerelesE(kod) : null;
+    if (!k || (k.tartalomEgyseg || "db") !== "db") return null;
+    return cCsomag && e === "db" ? Math.ceil(menny / k.elemszam)
+      : eCsomag && c === "db" ? menny * k.elemszam : null;
+  }
+  // Az SAP mennyisége és ára az SAP egységére szól. Ahol az SAP "DB" valójában a csomag
+  // (lásd darabAlapu), ott a kiszerelés neve ugyanezt az egységet jelenti.
+  function sapEgysege(kod, egyseg){
+    const c = CIKK[kod] || {}, sap = c.egyseg || c.kp_egyseg || "DB", k = kiszerelesE(kod);
+    return k && !darabAlapu(kod) && egysegTo(sap) === "db" && egysegTo(egyseg) === norm(k.egysegNev) ? egyseg : sap;
+  }
+  // a cikk listán lévő sorához adja a mennyiséget, ha van olyan sora, aminek az egysége megfeleltethető
+  function sorhozAd(t){
+    for (const x of MUNKA.tetelek){
+      const m = x.kod === t.kod ? egysegbe(t.kod, +t.menny || 0, t.egyseg, x.egyseg) : null;
+      if (m !== null){ x.menny = (+x.menny || 0) + m; return true; }
+    }
+    return false;
   }
   // átváltási felirat: darabból rendelési egység és fordítva, hogy "egy nyelvet beszéljünk"
   function atvaltas(kod, menny, egyseg){
@@ -3184,7 +3232,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
             + (gyanu ? `Ha ez a teljes csomag ára, akkor egy darab ${ft(gyanu)}.\n\n` : "")
             + "Biztos, hogy ez az EGY EGYSÉGRE eső nettó ár?")) return;
       }
-      const elozoAllapot = CIKK_MOD[kod] ? JSON.parse(JSON.stringify(CIKK_MOD[kod])) : null;
+      const elozo = modMasolat(CIKK_MOD, [kod]);
       // A módosító neve és az időbélyeg önmagában nem tartalom: enélkül egy üres
       // mentés is bejegyzést hozott létre a közös adatbázisban (a "ki" mező előre
       // ki van töltve), és a cikk feleslegesen kiegészítettnek látszott.
@@ -3209,9 +3257,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       adatlapPillanat = null;           // elmentve, tehát nincs mentetlen módosítás
       esemeny("cikk adatlap", nevE(c), "kiegészítve");
       // visszavonás: a mentés előtti állapotot megtartjuk egy fél percre
+      const irt = modMasolat(CIKK_MOD, [kod]);
       visszavonasFelajanl(`${nevE(c)} adatlapja mentve.`, () => {
-        if (elozoAllapot) CIKK_MOD[kod] = elozoAllapot;
-        else { delete CIKK_MOD[kod]; if (window.modTorlesJelH) window.modTorlesJelH(kod); }
+        modVissza(CIKK_MOD, elozo, irt);
         sajatUjra(); cikkIndexEpit(); jelolPiszkos("cikk_mod");
         esemeny("visszavonás", nevE(c), "az adatlap mentése visszavonva");
         kepValtozott();
@@ -3283,6 +3331,15 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       const nyers = kiszerelesE(kod);
       indMenny = (nyers && !/^(db|darab)/.test(norm(indEgyseg)))
         ? Math.max(1, Math.ceil(minDb / nyers.elemszam)) : minDb;
+    }
+    // Az adatlapon megadott rendelési egység az erősebb. A (darabban értett) minimumot csak
+    // akkor számoljuk át rá, ha tudjuk, hány darab van benne, különben egy egységgel indul.
+    const kert = modE(kod).egyseg;
+    if (kert && egysegTo(kert) !== egysegTo(indEgyseg)){
+      const k = kiszerelesE(kod);
+      indEgyseg = kert;
+      indMenny = !minDb ? 1 : egysegTo(kert) === "db" ? minDb
+        : k && egysegTo(kert) === norm(k.egysegNev) ? Math.ceil(minDb / k.elemszam) : 1;
     }
     // a legfrissebben hozzáadott tétel a lista TETEJÉN van, nem az alján
     MUNKA.tetelek.unshift({ id: ++sorszam, kod, nev: c.klinikai_nev||c.nev||kod, menny: indMenny,
@@ -3452,8 +3509,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     let uj = 0, osszevont = 0;
     (sz.tetelek || []).forEach(t => {
       if (!t || !t.kod) return;
-      const megvan = MUNKA.tetelek.find(x => x.kod === t.kod);
-      if (megvan){ megvan.menny = (+megvan.menny || 0) + (+t.menny || 0); osszevont++; }
+      if (sorhozAd(t)) osszevont++;
       else {
         MUNKA.tetelek.push({ id: ++sorszam, kod: t.kod, nev: t.nev || nevE(CIKK[t.kod] || {kod: t.kod}),
           menny: +t.menny || 1, egyseg: t.egyseg || (CIKK[t.kod]||{}).egyseg || "DB",
@@ -3535,9 +3591,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const c = CIKK[t.kod]; if (!c) return "";
     const sz = szokasos(c);
     if (!(sz > 1)) return "";   // nincs elég friss adat, inkább nem javasolunk
-    const csomagban = csomagbanVan(t.kod, t.egyseg);
-    const k = csomagban ? kiszerelesE(t.kod) : null;
-    const ertek = k ? Math.max(1, Math.ceil(sz / k.elemszam)) : sz;
+    // ha a sor egységére nem számolható át, csak tájékoztatunk
+    const sap = sapEgysege(t.kod, t.egyseg), ertek = egysegbe(t.kod, sz, sap, t.egyseg);
+    if (ertek === null) return `<br><span class="atv-info">szokásos rendelés: ${num(sz)} ${esc(sap)}</span>`;
     if (ertek === +t.menny) return "";
     return `<br><span class="atv-info">szokásos rendelés: <button class="atv-link" data-szokasos="${ertek}">${num(ertek)} ${esc(t.egyseg)}</button></span>`;
   }
@@ -3584,7 +3640,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     });
     cel.innerHTML = `${osszDb ? `Összes darab a kiszerelések szerint: <b style="color:var(--tinta)">${num(osszDb)} db</b><br>` : ""}`
       + `Becsült nettó összérték az utolsó ismert árakon: <b style="color:var(--tinta)">${ft(ossz)}</b>`
-      + (nincsAr ? ` <span class="minikat">(${nincsAr} tételnél nincs ismert ár)</span>` : "");
+      + (nincsAr ? ` <span class="minikat">(${nincsAr} tétel értéke nem számolható)</span>` : "");
   }
   function kosarRender(){
     document.getElementById("kosarDb").textContent = MUNKA.tetelek.length ? `(${MUNKA.tetelek.length} tétel)` : "";
@@ -3656,6 +3712,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         };
         if (inp.dataset.mezo === "menny") inp.oninput = () => {
           t.menny = mennyErtek(); t.mod = new Date().toISOString();
+          inp.defaultValue = inp.value;          // gépelés közben mentődik, tehát nem félig beírt
           valtozasJelol("tetelek", t.id, "menny");
           jelolPiszkos("tetelek"); sorFrissit(tr, t);
         };
@@ -3710,11 +3767,14 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
               const ut = await window.fotoFeltolt(t.kod, blob);
               if (ut) bejegyzes = { nev: f.name, ut };
             }
-            t.kepek.push(bejegyzes); jelolPiszkos("tetelek"); kosarRender();
+            // a képfeldolgozás alatt frissülhetett a lista, ezért a friss tételhez tesszük
+            const cel = MUNKA.tetelek.find(x => x.id == t.id);
+            if (!cel) return;
+            cel.kepek = [...(cel.kepek || []), bejegyzes]; jelolPiszkos("tetelek"); kosarRender();
           }));
         };
         tr.querySelectorAll("img.thumb[data-kep]").forEach(img => img.onclick = () => {
-          if (confirm("Törlöd ezt a fotót a tételről?")) { t.kepek.splice(+img.dataset.kep, 1); kosarRender(); }
+          if (confirm("Törlöd ezt a fotót a tételről?")) { t.kepek.splice(+img.dataset.kep, 1); jelolPiszkos("tetelek"); kosarRender(); }
         });
       }
     });
@@ -3919,8 +3979,33 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   // hoz létre. Ha a lista egy úton megy, egy blokk lesz, mint eddig.
   const utNeve = t => (t.kod && kefE(t.kod)) ? "KEF"
     : ((CIKK[t.kod] || {}).kp ? "Központi raktár" : "Beszerzés");
-  document.getElementById("listaLeadas").onclick = () => {
+  const listaLeadas = document.getElementById("listaLeadas");
+  listaLeadas.onclick = async () => {
     if (!ellenoriz()) return;
+    leadasFolyik(true);                   // egy lista egyszer adható le
+    try { await leadas(); } finally { leadasFolyik(false); }
+  };
+  function leadasFolyik(be){
+    listaLeadas.disabled = be;
+    listaLeadas.textContent = be ? "Leadás folyamatban..." : "Igénylista leadása";
+  }
+  async function leadas(){
+    // Leadás előtt a legfrissebb közös listára állunk: lehet, hogy a kolléga épp most
+    // adta le, csak a lapunk a gépelés vagy egy kapcsolatkiesés miatt még nem mutatja.
+    const latott = window.szinkron.kanon(MUNKA.tetelek);
+    halasztFlush();
+    const szunet = ms => new Promise(kesz => setTimeout(kesz, ms));
+    // válasz nélkül maradó kérésre sem várunk 12 másodpercnél tovább
+    if (!await Promise.race([window.szinkron.frissit(), szunet(12000)])){
+      alert("Most nem érhető el a közös adatbázis, ezért a lista nincs leadva. A tételek megmaradtak a listán. Ha visszajött a kapcsolat, add le újra.");
+      return;
+    }
+    if (window.szinkron.kanon(MUNKA.tetelek) !== latott){
+      alert(MUNKA.tetelek.length
+        ? "Közben más is módosította ezt a listát, ezért még nincs leadva. Már a friss lista látszik: nézd át, és add le újra."
+        : "Ezt a listát közben más már leadta vagy kiürítette, ezért nem került be még egyszer. A Rendelésnaplóban meg tudod nézni.");
+      return;
+    }
     const most = new Date();
     const igenylesId = most.getTime();
     const utak = new Map();
@@ -3947,11 +4032,23 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const ujDb = MUNKA.tetelek.length;
     MUNKA.tetelek = [];
     jelolPiszkos();
+    if (window.mentesUjra) window.mentesUjra();
+    kosarRender(); keresRender(); naploRender();
+    document.querySelector('[data-nezet="naplo"]').click();
+    // Leadottnak csak azt mondjuk, ami a közös naplóban tényleg megvan, és a gazdasági
+    // oldal is csak akkor kap értesítést.
+    const felment = () => JSON.parse(window.szinkron.utolso.leadott || "[]").some(b => b.igenyles === igenylesId);
+    const jelzo = document.getElementById("szinkronJelzo");
+    for (let i = 0; i < 150 && !felment() && jelzo.className !== "hiba"; i++) await szunet(100);
+    const kesett = !felment();
+    if (kesett){
+      alert("A rendelés még nem került fel a közös naplóba, mert a mentés most nem sikerül. A rendszer magától újrapróbálja, addig ne zárd be ezt a lapot. A gazdasági iroda akkor kap értesítést, amikor a rendelés felkerült.");
+      leadasFolyik(false);
+      while (!felment()) await szunet(1000);
+    }
     esemeny("rendelésleadás", ujDb + " tételes igénylista",
       "leadva a rendelésnaplóba" + (sorrend.length > 1 ? ` (${sorrend.join(", ")})` : ""));
     // a gazdasági oldal értesítése: náluk a harang jelez
-    kosarRender(); keresRender(); naploRender();
-    document.querySelector('[data-nezet="naplo"]').click();
     const utSzoveg = sorrend.length > 1
       ? `Az igénylista leadva, és útonként külön került a naplóba: ${sorrend.join(", ")}.`
       : "Az igénylista leadva a rendelésnaplóba.";
@@ -3962,7 +4059,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           : "\n\nAz értesítést nem sikerült elküldeni, szólj nekik telefonon is."));
       });
     } else alert(utSzoveg);
-  };
+  }
 
   // ---------- rendelésnapló ----------
   const naploLista = document.getElementById("naploLista");
@@ -4029,8 +4126,12 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       elteresRender();
       return;
     }
+    // a rendelések beszélgetésébe beírt, még el nem küldött szöveg maradjon meg
+    const kuldetlen = [...naploLista.querySelectorAll("[data-chatszoveg]")].filter(m => m.value)
+      .map(m => [m.dataset.chatszoveg, m.value, m.parentElement.querySelector("[data-chatcimzett]").value]);
     naploLista.innerHTML = lista.map(r => {
       const ossz = r.tetelek.reduce((s,t) => s + (arErtek(t) || 0), 0);
+      const ertekNelkul = r.tetelek.filter(t => arErtek(t) == null).length;
       const gond = r.tetelek.filter(t => !["függőben","beérkezett"].includes(t.allapot || "függőben")).length;
       return `<div class="kartya naplo-blokk${naploNyitva.has(r.id) ? " nyitva" : ""}" data-id="${esc(r.id)}" data-st="${esc(r.statusz)}">
         <div class="naplo-fej">
@@ -4039,7 +4140,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           <span class="makro-cimke ${MAKRO_OSZTALY[r.statusz]||""}">${esc(r.statusz)}</span>
           ${r.ut ? `<span class="cimke ${r.ut === "KEF" ? "kef" : "raktar"}" title="Beszerzési út">${esc(r.ut)}</span>` : ""}
           ${r.tetelek.some(t => t.surgos) ? `<span class="cimke surgos-cimke" title="Sürgős tételt tartalmaz">sürgős</span>` : ""}
-          <span style="color:var(--tinta2);font-size:12.5px">${esc(r.igenylo) || "névtelen"} · ${r.tetelek.length} tétel · kb. ${ft(ossz)}${gond ? ` · <b style="color:var(--kritikus)">${gond} tétel eltéréssel</b>` : ""}${r.mod ? `<br><span class="minikat">utoljára módosította: ${esc(r.mod.ki)} · ${idoStr(r.mod.mikor)} (${esc(r.mod.mit)})</span>` : ""}</span>
+          <span style="color:var(--tinta2);font-size:12.5px">${esc(r.igenylo) || "névtelen"} · ${r.tetelek.length} tétel · kb. ${ft(ossz)}${ertekNelkul ? ` (${ertekNelkul} tétel értéke nem számolható)` : ""}${gond ? ` · <b style="color:var(--kritikus)">${gond} tétel eltéréssel</b>` : ""}${r.mod ? `<br><span class="minikat">utoljára módosította: ${esc(r.mod.ki)} · ${idoStr(r.mod.mikor)} (${esc(r.mod.mit)})</span>` : ""}</span>
           <span style="flex:1"></span>
           <span style="display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-left:auto">
             <select data-akcio="makro" title="A teljes rendelés állapota" aria-label="A teljes rendelés állapota">${MAKRO.map(m => `<option ${m===r.statusz?"selected":""}${(m === "SAP-ban megrendelve" && !GAZDASAGI && m !== r.statusz) ? " disabled" : ""}>${m}</option>`).join("")}</select>
@@ -4082,6 +4183,10 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         </div>
       </div>`;
     }).join("");
+    kuldetlen.forEach(([id, sz, kinek]) => {
+      const m = naploLista.querySelector(`[data-chatszoveg="${id}"]`);
+      if (m){ m.value = sz; m.parentElement.querySelector("[data-chatcimzett]").value = kinek; }
+    });
     naploLista.querySelectorAll(".naplo-blokk").forEach(blokk => {
       const r = MUNKA.leadott.find(x => x.id == blokk.dataset.id);
       const nyitas = () => {
@@ -4186,9 +4291,12 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         // mennyiség javítása (5 helyett 8) nem adódik hozzá még egyszer, a
         // törlése pedig visszavonja a korábban rávezetett darabot.
         if (t.kod && MUNKA.keszlet[t.kod]){
-          const db = ertek != null ? (osszDarab(t.kod, ertek, t.egyseg) || ertek) : 0;
+          // a készlet az SAP egységében van: ami arra nem számolható át (2 karton, ismeretlen
+          // kiszereléssel), azt nem adjuk hozzá 2 darabként
+          const db = ertek != null ? egysegbe(t.kod, ertek, t.egyseg, sapEgysege(t.kod, t.egyseg)) : 0;
           const mar = +t.keszletre_vezetve || 0;
-          const kul = Math.round((db - mar) * 100) / 100;
+          const kul = db === null ? 0 : Math.round((db - mar) * 100) / 100;
+          if (db === null) jelzes(`${t.nev}: a készletre kézzel kell rávezetni, mert nem tudjuk, hány darab egy ${t.egyseg}.`);
           if (kul !== 0 && confirm(kul > 0
                 ? `Rávezessem a készletre? ${t.nev}: +${num(kul)} db`
                 : `Levonjam a készletről a javítás miatt? ${t.nev}: ${num(kul)} db`)){
@@ -4212,9 +4320,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         const t = r.tetelek[+b.dataset.hianypot];
         const hiany = t.menny - (t.erkezett || 0);
         if (!(hiany > 0) || !t.kod) return;
-        const megvan = MUNKA.tetelek.find(x => x.kod === t.kod);
-        if (megvan) megvan.menny = (+megvan.menny || 0) + hiany;
-        else MUNKA.tetelek.push({ id: ++sorszam, kod: t.kod, nev: t.nev, menny: hiany,
+        if (!sorhozAd({ ...t, menny: hiany })) MUNKA.tetelek.push({ id: ++sorszam, kod: t.kod, nev: t.nev, menny: hiany,
           egyseg: t.egyseg, megj: "hiányzó rész a " + idoStr(r.mikor) + " rendelésből",
           surgos: t.surgos || false, kepek: [], felvette: PROFIL.nev });
         jelolPiszkos("tetelek");
@@ -4236,8 +4342,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         let uj = 0, ossze = 0;
         r.tetelek.forEach(t => {
           if (!t.kod) return;
-          const megvan = MUNKA.tetelek.find(x => x.kod === t.kod);
-          if (megvan){ megvan.menny = (+megvan.menny || 0) + (+t.menny || 0); ossze++; }
+          if (sorhozAd(t)) ossze++;
           else { MUNKA.tetelek.push({ id: ++sorszam, kod: t.kod, nev: t.nev, menny: t.menny,
             egyseg: t.egyseg, megj: "", surgos: false, kepek: [], felvette: PROFIL.nev }); uj++; }
         });
@@ -4267,16 +4372,22 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       const chatKuld = blokk.querySelector(`[data-chatkuld="${esc(r.id)}"]`);
       const chatMezo = blokk.querySelector(`[data-chatszoveg="${esc(r.id)}"]`);
       const chatCimzett = blokk.querySelector(`[data-chatcimzett="${esc(r.id)}"]`);
-      const kuldes = () => {
-        const sz = chatMezo.value.trim();
-        if (!sz || !window.uzenetKuld) return;
-        chatMezo.value = "";
-        window.uzenetKuld(sz, r.id, chatCimzett ? chatCimzett.value || null : null);
-        if (chatCimzett) chatCimzett.value = "";
-      };
+      const kuldes = () => mezobolKuld(chatMezo, chatCimzett, r.id);
       if (chatKuld){ chatKuld.onclick = kuldes; chatMezo.onkeydown = ev => { if (ev.key === "Enter") kuldes(); }; }
     });
     elteresRender();
+  }
+  // Üzenet küldése egy beviteli mezőből. Ha nem ment fel, a szöveg és a címzett
+  // visszakerül a mezőbe (a rendelésblokkot közben újra is rajzolhattuk).
+  async function mezobolKuld(mezo, valaszto, rendelesId, tipus){
+    const sz = mezo.value.trim(), kinek = valaszto ? valaszto.value : "";
+    if (!sz || !window.uzenetKuld) return;
+    mezo.value = ""; if (valaszto) valaszto.value = "";
+    if (await window.uzenetKuld(sz, rendelesId, kinek || null, tipus)) return;
+    const most = (elem, jel) => elem.isConnected ? elem : document.querySelector(`[${jel}="${rendelesId}"]`);
+    const m = most(mezo, "data-chatszoveg"), v = valaszto && most(valaszto, "data-chatcimzett");
+    if (m && !m.value) m.value = sz;
+    if (v && !v.value) v.value = kinek;
   }
   // címzett-választó opciók (a bejelentkezett felhasználón kívül mindenki)
   function cimzettOpciok(){
@@ -4336,22 +4447,10 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     cel.innerHTML = uzik.length ? uzik.map(uzenetHtml).join("")
       : `<div class="kosar-ures">Még nincs javaslat. Bármilyen kérés, ötlet vagy hibajelzés ide jöhet.</div>`;
   }
-  document.getElementById("javaslatKuld").onclick = () => {
-    const mezo = document.getElementById("javaslatSzoveg");
-    const sz = mezo.value.trim();
-    if (!sz || !window.uzenetKuld) return;
-    mezo.value = "";
-    window.uzenetKuld(sz, null, null, "javaslat");
-  };
-  document.getElementById("falKuld").onclick = () => {
-    const mezo = document.getElementById("falSzoveg");
-    const cimzettSel = document.getElementById("falCimzett");
-    const sz = mezo.value.trim();
-    if (!sz || !window.uzenetKuld) return;
-    mezo.value = "";
-    window.uzenetKuld(sz, null, cimzettSel.value || null);
-    cimzettSel.value = "";
-  };
+  document.getElementById("javaslatKuld").onclick = () =>
+    mezobolKuld(document.getElementById("javaslatSzoveg"), null, null, "javaslat");
+  document.getElementById("falKuld").onclick = () =>
+    mezobolKuld(document.getElementById("falSzoveg"), document.getElementById("falCimzett"), null);
   document.getElementById("falSzoveg").onkeydown = ev => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) document.getElementById("falKuld").click();
   };
@@ -4443,7 +4542,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     if (q) sorok = sorok.filter(e => keresIllik(q, [e.felhasznalo, e.tipus, e.targy, e.reszletek]));
     cel.innerHTML = sorok.length
       ? `<table><thead><tr><th>Mikor</th><th>Ki</th><th>Művelet</th><th>Tárgy</th><th>Részletek</th></tr></thead><tbody>` +
-        sorok.slice(0, 300).map(e => `<tr>
+        sorok.map(e => `<tr>
           <td style="white-space:nowrap">${idoStr(e.idopont)}</td>
           <td>${esc(e.felhasznalo)}</td>
           <td><span class="esemeny-tipus">${esc(e.tipus)}</span></td>
@@ -4451,6 +4550,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           <td>${esc(e.reszletek)||""}</td>
         </tr>`).join("") + `</tbody></table>`
       : `<div class="kosar-ures">${q ? "Nincs találat." : "Még nincs bejegyzés. Minden rögzítés és módosítás automatikusan ide kerül, időbélyeggel."}</div>`;
+    // a legfrissebb 1000 bejegyzés töltődik be, a keresés is ezekben keres
+    if ((window.ESEMENYEK || []).length >= 1000)
+      cel.insertAdjacentHTML("beforeend", `<div class="megj" style="margin-top:8px">A legutóbbi 1000 bejegyzés látszik és kereshető. A régebbiek is megvannak az adatbázisban.</div>`);
   }
   document.getElementById("elozmenyKeres").oninput = () => elozmenyRender();
   window.esemenyFrissult = () => elozmenyRender();
@@ -4521,7 +4623,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     kpiDiv.innerHTML = [
       ["Leadott rendelés", MUNKA.leadott.length + " db", "a rendelésnaplóban", "", "naplo"],
       ["Becsült összérték", ft(ossz), arNelkul
-        ? `az ismert árakon · ${arNelkul} tételnél nincs ár, az nincs benne`
+        ? `az ismert árakon · ${arNelkul} tétel értéke nem számolható, az nincs benne`
         : "az utolsó ismert árakon", "", ""],
       ["Készletriasztás", (krit + fig) + " cikk", krit + " kritikus, " + fig + " hamarosan",
         krit ? "allapot-riaszt" : (fig ? "allapot-fig" : "allapot-rendben"), "keszlet"],
@@ -4559,7 +4661,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         sorok.map(([kod, a]) => `<tr>
           <td><span class="cikknev-link" role="button" tabindex="0" data-adatlap="${esc(kod)}">${esc(nevE(CIKK[kod]||{kod}))}</span><br><span class="minikat">${esc(kod)}</span></td>
           <td class="num">${ft(a.ar)}</td><td class="num">${ft(CIKK[kod] ? CIKK[kod].utolso_ar : null)}</td>
-          <td>${dat(a.datum)}</td><td>${esc(a.forras)||""}</td>
+          <td>${esc(dat(a.datum))}</td><td>${esc(a.forras)||""}</td>
         </tr>`).join("") + `</tbody></table>`
       : `<div class="kosar-ures">Még nincs alkalmazott ár. A beolvasott árajánlatokból átvett árak jelennek meg itt, és ezek felülírják az utolsó ismert árat a felületen és az exportokban.</div>`;
   }
@@ -4599,6 +4701,14 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     }
     return null;
   }
+  // Szövegként írt ár: "12.500", "12.500,00 Ft", "1,234.56", "12,5". Ha pont és vessző is van,
+  // az utolsó a tizedesjel. Az ezres pont (12.500) tagolás, nem tizenkét és fél forint.
+  function arSzovegbol(szoveg){
+    const s = (szoveg.replace(/\s/g, "").match(/^\d[\d.,]*/) || [""])[0].replace(/[.,]+$/, "");
+    if (/^[1-9]\d{0,2}(\.\d{3})+$|^\d{1,3}(,\d{3}){2,}$/.test(s)) return +s.replace(/[.,]/g, "");
+    const t = Math.max(s.lastIndexOf("."), s.lastIndexOf(","));
+    return parseFloat(t < 0 ? s : s.slice(0, t).replace(/[.,]/g, "") + "." + s.slice(t + 1));
+  }
   ajanlatInput.onchange = () => {
     const f = ajanlatInput.files[0]; if (!f) return;
     const olvaso = new FileReader();
@@ -4612,8 +4722,14 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           let fej = -1, oszlop = {};
           for (let i = 0; i < Math.min(sorok.length, 15); i++){
             const s = sorok[i].map(v => norm(v));
-            const nevO = s.findIndex(v => /megnevez|termek|nev$|leiras/.test(v));
-            const arO = s.findIndex(v => /(^|[^a-z])ar([^a-z]|$)|egysegar|netto/.test(v) && !/bruttó|brutto/.test(v));
+            const elso = (...f) => f.map(jo => s.findIndex(jo)).find(o => o >= 0) ?? -1;
+            // a legpontosabb fejléc nyer: a leírás, a márka és a gyártó neve csak akkor, ha nincs jobb névoszlop
+            const nevu = minta => v => minta.test(v) && !/gyarto|marka|forgalmaz|szallito|ceg|csoport|kategoria|egyseg (meg)?nev/.test(v);
+            const nevO = elso(nevu(/megnevez/), nevu(/(termek|cikk) ?nev|^nev$/), v => nevu(/termek/)(v) && !/kod|szam|azonosit|netto|brutto|egysegar|(^|[^a-z])ara?([^a-z]|$)/.test(v),
+              nevu(/nev$/), nevu(/leiras/), v => /megnevez|termek|nev$|leiras/.test(v));
+            // a legpontosabb fejléc nyer: a sorösszeg és a listaár csak akkor, ha nincs más ároszlop
+            const masAr = v => /brutto|ertek|ossz|lista/.test(v), arOszlop = v => /(^|[^a-z])ar([^a-z]|$)|egysegar|netto/.test(v) && !/brutto/.test(v);
+            const arO = elso(v => /egysegar/.test(v) && /netto/.test(v) && !masAr(v), v => /egysegar/.test(v) && !masAr(v), v => arOszlop(v) && !masAr(v), arOszlop);
             if (nevO >= 0 && arO >= 0){
               fej = i;
               oszlop = { nev: nevO, ar: arO,
@@ -4627,7 +4743,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
             const s = sorok[i];
             const nev = String(s[oszlop.nev] ?? "").trim();
             let ar = s[oszlop.ar];
-            if (typeof ar === "string") ar = parseFloat(ar.replace(/\s/g, "").replace(",", "."));
+            if (typeof ar === "string") ar = arSzovegbol(ar);
             if (!nev || !(ar > 0)) continue;
             const cikkszam = oszlop.cikkszam >= 0 ? String(s[oszlop.cikkszam] ?? "").trim() : "";
             const p = ajanlatParosit(nev, cikkszam);
@@ -4649,6 +4765,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       return;
     }
     const talalt = tetelek.filter(t => t.kod).length;
+    // egy cikkhez több eltérő ár is tartozhat az ajánlatban (pl. mennyiségi sávok): ilyenkor a felhasználó választ
+    const arai = {};
+    tetelek.forEach(t => { if (t.kod) (arai[t.kod] ||= new Set()).add(t.ar); });
     ajanlatElonezet.innerHTML = `<div class="kartya">
       <h3 style="margin-top:0">Árajánlat előnézet: ${esc(fajlnev)} · ${tetelek.length} tétel, ebből párosítva ${talalt} <button type="button" class="sugo-jel" data-tip="A bepipált árak felülírják az utolsó ismert árat, a felületen és az exportokban ajánlatból jelöléssel. A nem párosított sorokhoz a cikktörzs bővítése után lehet visszatérni." aria-label="Súgó ehhez a nézethez">?</button></h3>
       <table><thead><tr><th><span class="csak-olvasoknak">Alkalmazás</span></th><th>Ajánlat szerinti név</th><th>Cikkszám</th><th class="num">Nettó ár</th><th>Ajánlati egység</th><th>Párosított cikk</th><th>Párosítás</th></tr></thead><tbody>
@@ -4659,7 +4778,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         // tehát nem tudjuk, csomagra vagy darabra szól-e az ár. Ilyet nem pipálunk be.
         const bizonytalanEgyseg = k && !csomagos && !/^(db|darab|piece|pc)/.test(norm(t.egyseg || ""));
         const nagyUgras = t.kod && arE(t.kod) != null && arE(t.kod) > 0 && t.ar / arE(t.kod) >= 5;
-        const elore = t.kod && t.hasznal && !bizonytalanEgyseg && !nagyUgras;
+        const nagyEses = t.kod && arE(t.kod) > 0 && (csomagos ? t.ar / k.elemszam : t.ar) / arE(t.kod) <= 1 / 5;
+        const tobbAr = t.kod && arai[t.kod].size > 1;
+        const elore = t.kod && t.hasznal && !bizonytalanEgyseg && !nagyUgras && !nagyEses && !tobbAr;
         return `<tr class="${t.kod ? (elore ? "talalt" : "ellenorizendo") : "nemtalalt"}">
         <td><input type="checkbox" data-aj="${i}" aria-label="${esc(t.nev)} árának alkalmazása" ${elore ? "checked" : (t.kod ? "" : "disabled")}></td>
         <td>${esc(t.nev)}</td><td>${esc(t.cikkszam)||""}</td><td class="num">${ft(t.ar)}</td>
@@ -4667,7 +4788,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         <td>${t.kod ? esc(CIKK[t.kod]?.klinikai_nev || CIKK[t.kod]?.nev || t.kod) + ` <span class="minikat">${esc(t.kod)}</span>` : "<span class='minikat'>nincs találat</span>"}</td>
         <td class="minikat">${esc(t.mod)||""}${t.kod && !t.hasznal ? "<br><b>ellenőrizd</b>" : ""}
           ${bizonytalanEgyseg ? `<br><b>ellenőrizd:</b> ${num(k.elemszam)} db/${esc(k.egysegNev)} a kiszerelés, de az ajánlat egysége nem derül ki, ezért nem tudjuk, csomagra vagy darabra szól-e az ár` : ""}
-          ${nagyUgras ? `<br><b>ellenőrizd:</b> az eddig ismert ${ft(arE(t.kod))} árnál sokkal magasabb, lehet, hogy csomagár` : ""}</td></tr>`;}).join("")}
+          ${nagyUgras ? `<br><b>ellenőrizd:</b> az eddig ismert ${ft(arE(t.kod))} árnál sokkal magasabb, lehet, hogy csomagár` : ""}
+          ${nagyEses ? `<br><b>ellenőrizd:</b> az eddig ismert ${ft(arE(t.kod))} árnál sokkal alacsonyabb` : ""}
+          ${tobbAr ? `<br><b>ellenőrizd:</b> ehhez a cikkhez több eltérő ár is van az ajánlatban, csak az egyiket pipáld be` : ""}</td></tr>`;}).join("")}
       </tbody></table>
       <div class="exportsav">
         <button class="gomb" id="ajanlatAlkalmaz">Bepipált árak alkalmazása</button>
@@ -4718,6 +4841,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     f.text().then(t => {
       try {
         const d = JSON.parse(t);
+        // Csak a munkafájlt fogadjuk el: egy másik .json (pl. a szuperadmin teljes mentése)
+        // betöltése mindenkinél kiürítené a listát, a naplót és a készletet.
+        if (!d || !Array.isArray(d.tetelek) || !d.mentve) throw new Error("nem munkafájl");
         // ugyanaz a tisztítás, mint a szerverről érkező adatnál: a mentés akár
         // régi formátumú vagy sérült is lehet, ne törje el a felületet
         const norm = (k, v) => window.szinkron?.normalizal ? window.szinkron.normalizal(k, v) : v;
@@ -4735,7 +4861,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
         document.getElementById("igenylo").value = MUNKA.igenylo;
         kosarRender(); keszletRender(); naploRender(); arfigyeloRender(); kepValtozott();
         jelolPiszkos();
-      } catch(e){ console.error(e); alert("Ezt a fájlt nem tudom beolvasni. Csak a felületről mentett munkafájl (.json) tölthető vissza."); }
+      } catch(e){ console.error(e); alert("Ez nem a felületről mentett munkafájl, ezért nem töltöttem vissza, semmi nem változott. A jó fájl neve így kezdődik: raktar_munkafajl."); }
     });
     ev.target.value = "";
   };
@@ -4757,8 +4883,9 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const minAlatt = (st.minimum != null && db != null && db < st.minimum);
     let lejaratNap = null;
     if (st.lejarat){
-      const l = new Date(st.lejarat);
-      if (!isNaN(l)) lejaratNap = Math.round((l - new Date()) / NAP_MS);
+      // naptári napok: a ma lejáró cikk egész nap 0 nap, nem délutántól lejárt
+      const l = Date.parse(st.lejarat);
+      if (!isNaN(l)) lejaratNap = Math.round((l - Date.parse(ma())) / NAP_MS);
     }
     return {db, napi, napok, minimum: st.minimum, minAlatt, lejarat: st.lejarat, lejaratNap,
             szamolva: st.szamolva, szamolta: st.szamolta};
@@ -4811,7 +4938,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       && keresIllik(q, [c.nev, c.klinikai_nev, modE(c.kod).klinikai_nev, c.kod, c.kategoria, c.szallito])).slice(0, 10) : [];
     kTabla.innerHTML = latszik.map(c => {
       const a = allapot(c.kod);
-      return `<tr data-kod="${c.kod}">
+      return `<tr data-kod="${esc(c.kod)}">
         <td>${cikkThumb(c.kod, 30)} <span class="cikknev-link" role="button" tabindex="0" data-adatlap="${esc(c.kod)}">${esc(nevE(c))}</span><br><span class="mini">${esc(c.kod)} · ${esc(c.kategoria)}</span></td>
         <td><input type="text" data-mezo="hely" value="${esc((MUNKA.keszlet[c.kod]||{}).hely)}" placeholder="pl. raktár, 2. polc" style="width:120px;font:inherit;font-size:12.5px;padding:5px 7px;border:1px solid var(--keret);border-radius:6px"></td>
         <td class="num"><input type="number" min="0" step="1" data-mezo="db" value="${esc(a.db ?? "")}" placeholder="–" aria-label="${esc(nevE(c))}: készleten"> ${esc(c.egyseg)||""}
@@ -4943,7 +5070,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     <p>A kereső alatti sávval tovább szűkíthető a lista: választható <b>szakmai csoport</b> (pl. Kesztyűk, Tűk és fecskendők), és bekapcsolható a <b>Központi raktár</b>, a <b>KEF</b>, az <b>Elmúlt évben rendelt</b> vagy a <b>Már a listán</b> szűrő. A sorrend is állítható: ajánlott (a ti szokásaitok szerint), név, ár vagy legutóbb rendelt. Ha egy cikk már az igénylistán van, a sorában látszik a mennyiség, és a gomb "+ Még" lesz, tehát nem kerül rá kétszer véletlenül. Ha nincs találat, egy kattintással felveheted a beírt szöveget szabad szöveges tételként.</p>
     <p>Leadás előtt a rendszer ellenőriz: szól, ha kitöltetlen szabad szöveges tétel vagy nulla mennyiség van a listán, és rákérdez, ha valamiből a szokásos háromszorosánál is többet kértél. Ilyenkor a felugró ablakban látod, melyik tételről van szó, és eldöntheted, hogy így adod-e le.</p>
     <p>A legutóbb hozzáadott tétel mindig az igénylista <b>tetején</b> van, tehát hosszú listán sem kell utána görgetni. Ha egy már listán lévő cikkre nyomsz rá újra, az is felkerül a tetejére.</p>
-    <p>3. A + Hozzáad gombbal kerül a tétel az igénylistára, a <b>legkisebb rendelhető egységgel</b> (ahol ismert a kiszerelés, ott 1 rendelési egységgel, ahol a központi raktár minimumot ír elő, ott a minimummal). A szokásos rendelési mennyiség a sor alatt jelenik meg kattintható javaslatként, tehát egy mozdulattal beírható, de véletlenül nem adhatod le a több ezres átlagot. A mennyiség, az egység és a megjegyzés szabadon átírható, a Sürgős pipával jelezheted, ha nem várhat. Ha valami nincs a listában, a <b>+ Nincs a listában? Új cikk felvitele</b> gombbal veheted fel, ilyenkor írd le minél pontosabban (gyártó, méret, kiszerelés) és tegyél fel fotót.</p>
+    <p>3. A + Hozzáad gombbal kerül a tétel az igénylistára, a <b>legkisebb rendelhető egységgel</b> (ahol ismert a kiszerelés, ott 1 rendelési egységgel, ahol a központi raktár minimumot ír elő, ott a minimummal). Ha a cikk adatlapján meg van adva a rendelési egység, azzal indul. A szokásos rendelési mennyiség a sor alatt jelenik meg kattintható javaslatként, tehát egy mozdulattal beírható, de véletlenül nem adhatod le a több ezres átlagot. A mennyiség, az egység és a megjegyzés szabadon átírható, a Sürgős pipával jelezheted, ha nem várhat. Ha valami nincs a listában, a <b>+ Nincs a listában? Új cikk felvitele</b> gombbal veheted fel, ilyenkor írd le minél pontosabban (gyártó, méret, kiszerelés) és tegyél fel fotót.</p>
     <p>4. A fotó a cikkhez tartozik, nem a rendeléshez (a még törzsben nem lévő, kézzel felvitt tételnél viszont csak ahhoz az egy tételhez): ha egyszer felteszed (+ fotó gomb), onnantól mindig látszik a keresőben, a cikktörzsben és a készletnézetben is, kattintásra nagyban megnyílik. Így mindenki ránézésre tudja, pontosan melyik termékről van szó.</p>
     <p>5. Ha kész a lista, az „Igénylista leadása” gombbal zárod le: időbélyeggel bekerül a Rendelésnaplóba és a lista kiürül. Előtte vagy helyette exportálhatod is (lásd lent).</p>
   </div>
@@ -4975,7 +5102,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   </div>
   <div class="kartya">
     <h3>Rendelésnapló – folyamatkövetés két szinten</h3>
-    <p>Minden leadott lista külön blokk, időbélyeggel, időrendben. A blokk fejlécében látod az igénylőt, a tételszámot, a becsült értéket és a rendelés állapotát.</p>
+    <p>Minden leadott lista külön blokk, időbélyeggel, időrendben. A blokk fejlécében látod az igénylőt, a tételszámot, a becsült értéket és a rendelés állapotát. Ha egy tételnek nem ismert az ára, vagy az ár más egységre szól, mint a rendelés (például az ár a dobozra, a mennyiség darabra), annak nem számolunk értéket, és a fejléc kiírja, hány ilyen tétel van. Ilyenkor a cikk adatlapján a kiszerelés és a rendelési egység megadása segít.</p>
     <p><b>Makró követés (rendelés szintje):</b> a fejléc legördülőjében állítod, hol tart az egész rendelés: összeállítva, leadva, SAP-ban megrendelve, részben beérkezett, beérkezett, lezárva.</p>
     <p><b>Mikró követés (tétel szintje):</b> a blokkra kattintva lenyílnak a tételek, és mindegyiknél külön jelölhető, mi történt vele: beérkezett, kevesebb érkezett, más termék érkezett, sérült / hibás, áreltérés, nem érkezett. Minden tételhez követési megjegyzést is írhatsz (pl. "2 karton hiányzik, reklamálva 08.15."). Ha egy tételnél eltérést jelölsz, az a blokk fejlécében pirossal összegződik, így ránézésre látszik, melyik rendeléssel van gond.</p>
     <p>A blokk fejlécében az is látszik, ki módosította utoljára a rendelést és mikor. A lenyitott blokk alján rendelésenkénti beszélgetés folytatható, így az adott rendeléshez tartozó egyeztetés egy helyen marad.</p>
@@ -4983,7 +5110,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   <div class="kartya">
     <h3>Kedvencek és sablonok</h3>
     <p>A cikkek mellett álló <b>csillaggal</b> bárki felveheti a közös kedvencek közé azt, amit gyakran rendel. A kereső fölötti <b>Kedvencek</b> fülön egy helyen van az összes csillagozott cikk, és mindenki ugyanezt a listát látja, tehát a csapat közös gyorslistája.</p>
-    <p>A kész igénylista <b>sablonként</b> elmenthető névvel (pl. „Sokkszoba heti feltöltés”), és utána egy kattintással betölthető. A sablonok közösek: mindenki látja és használhatja őket, törölni a készítő és a szuperadmin tud. Meglévő sablont átírni nem lehet, helyette töltsd be, alakítsd a listát, és mentsd el új néven. Ha a betöltött sablonban olyan cikk van, ami már az igénylistán szerepel, a mennyiségek összeadódnak. Sablonba csak cikktörzsből választott tétel kerül, szabad szöveges tétel nem.</p>
+    <p>A kész igénylista <b>sablonként</b> elmenthető névvel (pl. „Sokkszoba heti feltöltés”), és utána egy kattintással betölthető. A sablonok közösek: mindenki látja és használhatja őket, törölni a készítő és a szuperadmin tud. Meglévő sablont átírni nem lehet, helyette töltsd be, alakítsd a listát, és mentsd el új néven. Ha a betöltött sablonban olyan cikk van, ami már az igénylistán szerepel, a mennyiségek összeadódnak, a kiszerelés szerint átszámolva. Ha az egység nem számolható át, külön sorba kerül. Sablonba csak cikktörzsből választott tétel kerül, szabad szöveges tétel nem.</p>
   </div>
   <div class="kartya">
     <h3>Üzenőfal, címzett üzenetek és értesítések</h3>
@@ -5096,6 +5223,11 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   </div>
   <div class="kartya">
     <h3>Verziónapló – mi változott?</h3>
+    <p style="margin-bottom:6px"><b>v3.10</b> · a becsült érték csak ott jelenik meg, ahol az ár és a mennyiség ugyanarra az egységre szól. Eddig, ha az SAP a doboz árát ismerte, a lista viszont darabra szólt, több tízmillió forintos tétel is kijöhetett. A kimaradó tételek száma ki van írva</p>
+    <p style="margin-bottom:6px"><b>v3.10</b> · Újrarendelésnél, sablonnál és hiánypótlásnál a doboz és a darab nem adódik össze: ahol ismert a kiszerelés, a rendszer átszámol, ahol nem, külön sor lesz. A cikk az adatlapján megadott rendelési egységgel kerül a listára</p>
+    <p style="margin-bottom:6px"><b>v3.10</b> · a leadás csak akkor írja ki, hogy kész, ha a rendelés tényleg felkerült a közös naplóba, és szól, ha a listát közben más már leadta</p>
+    <p style="margin-bottom:6px"><b>v3.10</b> · a kolléga módosítása nem törli ki a félig beírt szöveget, az el nem küldött üzenet megmarad, és hosszabb szünet után az üzenetek és az értesítések is maguktól frissülnek</p>
+    <p style="margin-bottom:6px"><b>v3.10</b> · a visszavonás a kolléga közben beírt adatát nem bántja, a Mentés és következő a táblázat sorrendjében halad, az Előzményekben 1000 bejegyzés kereshető, és pontosabb a lejárat, az árajánlat beolvasása és a készletre vezetés</p>
     <p style="margin-bottom:6px"><b>v3.9</b> · a frissen hozzáadott tétel az igénylista tetejére kerül, nem az aljára, tehát hosszú listán sem kell utána görgetni (Joli kérése)</p>
     <p style="margin-bottom:6px"><b>v3.9</b> · egyidejű szerkesztésnél senki adata nem vész el: a mentés előbb megnézi, mentett-e közben más, és mezőnként összefésül. Ha ketten ugyanazt a mezőt írtátok át, az elsőként elmentett érték marad, és a felület kiírja, mi nem került be. Kapcsolatkiesés után a lap magától frissül</p>
     <p style="margin-bottom:6px"><b>v3.8</b> · a Gazdasági xlsx a gazdasági iroda kérése szerint (cég megnevezése, cég általi cikkszám, mennyiség mindig darabban, nettó ár, nincs egység, összes darab és megjegyzés oszlop), és a rendelésnapló blokkjából egy kattintással előre megírt e-mail nyílik Timcsinek</p>
@@ -5152,15 +5284,23 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   function valtozasJelol(){}
   // Csak akkor tartjuk vissza a mások módosítását, ha a felhasználó tényleg most
   // gépel. Ha a kurzor csak ott áll egy mezőben, a frissítés bejöhet, különben egy
-  // nyitva hagyott mező miatt soha nem látná a kolléga munkáját.
+  // nyitva hagyott mező miatt soha nem látná a kolléga munkáját. A félig beírt, még el
+  // nem mentett szöveget viszont az idő múlása után is védjük: az újrarajzolás eldobná.
   let utolsoGepeles = 0;
   const GEPELES_ABLAK = 25000;
   ["keydown", "input", "paste"].forEach(e =>
     document.addEventListener(e, () => { utolsoGepeles = Date.now(); }, true));
+  // félig beírt az a mező, amibe írtak, de az értéke a mező elhagyásakor (change) még nem
+  // került be az adatok közé
+  let irtMezo = null;
+  document.addEventListener("input", ev => { irtMezo = ev.target; }, true);
+  document.addEventListener("change", ev => { irtMezo = null; if ("defaultValue" in ev.target) ev.target.defaultValue = ev.target.value; }, true);
+  // (a rendelés beszélgetésébe írt szöveget a naploRender megőrzi, azt nem kell védeni)
+  const feligBeirt = a => a === irtMezo && "defaultValue" in a && !("chatszoveg" in a.dataset) && a.value !== a.defaultValue;
   function fokuszbanVan(...azonositok){
     const a = document.activeElement;
     if (!a || !/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return false;
-    if (Date.now() - utolsoGepeles > GEPELES_ABLAK) return false;
+    if (Date.now() - utolsoGepeles > GEPELES_ABLAK && !feligBeirt(a)) return false;
     return azonositok.some(id => { const e = document.getElementById(id); return e && e.contains(a); });
   }
   // Melyik szakasz frissítése zavarná meg épp a gépelést? A fotó, a cikk-kiegészítés
@@ -5712,19 +5852,22 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     atvesz(kulcs, ertek, verzio);
   }
   // A szerver állapotának újraolvasása: csak azt a szakaszt töltjük le, ami változott.
+  // Visszatérés: elérhető volt-e a szerver.
   async function allapotFrissit(){
-    if (!window.szinkron.alkalmaz || !PROFIL) return;
+    if (!window.szinkron.alkalmaz || !PROFIL) return false;
     const { data, error } = await supa.from("munka_allapot").select("kulcs, frissitve");
-    if (error || !data) return;
+    if (error || !data) return false;
     const kell = data.filter(s => verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])).map(s => s.kulcs);
-    if (!kell.length) return;
+    if (!kell.length) return true;
     const elotte = { ...verziok };
-    const { data: sorok } = await supa.from("munka_allapot").select("kulcs, ertek, frissitve").in("kulcs", kell);
+    const { data: sorok, error: sorHiba } = await supa.from("munka_allapot").select("kulcs, ertek, frissitve").in("kulcs", kell);
     (sorok || []).forEach(s => {
       if (uton === s.kulcs || verziok[s.kulcs] !== elotte[s.kulcs]) return;   // közben mentettünk: annál frissebbet nem tudunk
       if (verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])) atvesz(s.kulcs, s.ertek, s.frissitve);
     });
+    return !sorHiba;
   }
+  window.szinkron.frissit = allapotFrissit;
   // Egy szakasz mentése. Visszatérés: null = mentve vagy várakozik, különben a hiba.
   async function szakaszMent(kulcs){
     for (let kor = 0; kor < 6; kor++){
@@ -5776,6 +5919,11 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     }
     return { message: "Túl sok egyidejű mentés" };
   }
+  // Van-e olyan rendelés a naplóban, ami nálunk már megvan, de a szerveren még nincs?
+  const naploFelment = () => {
+    const fent = new Set(JSON.parse(window.szinkron.utolso.leadott || "[]").map(b => String(b.id)));
+    return window.szinkron.allapot().leadott.every(b => fent.has(String(b.id)));
+  };
   let idozito = null, fut = false, ujraKell = false;
   window.szinkronMentes = (kulcs) => {
     if (kulcs) piszkosSzakaszok.add(kulcs); else SZAKASZOK.forEach(k => piszkosSzakaszok.add(k));
@@ -5790,7 +5938,12 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       // Szakaszonként külön kérés: ha az egyik elhasal (pl. a napló szerveroldali
       // védelme), a többi akkor is felmegy, és csak a hibás marad mentendőnek.
       let hiba = null;
-      for (const kulcs of (piszkosSzakaszok.size ? [...piszkosSzakaszok] : SZAKASZOK)){
+      // Leadáskor a napló megy fel elsőként, és amíg nem ment fel, a lista ürítése is
+      // vár: különben megszakadó kapcsolatnál a rendelés egyik helyen sem lenne meg.
+      const sorrend = (piszkosSzakaszok.size ? [...piszkosSzakaszok] : [...SZAKASZOK])
+        .sort((a, b) => (b === "leadott") - (a === "leadott"));
+      for (const kulcs of sorrend){
+        if (kulcs === "tetelek" && piszkosSzakaszok.has("leadott") && !naploFelment()){ piszkosSzakaszok.add(kulcs); continue; }
         piszkosSzakaszok.delete(kulcs);
         const e = await szakaszMent(kulcs);
         if (e){ piszkosSzakaszok.add(kulcs); hiba = e; }
@@ -5865,13 +6018,34 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       // a kimaradt eseményeket nem pótolja.
       .subscribe(allapot => {
         rtEl = allapot === "SUBSCRIBED";
-        if (rtEl) allapotFrissit();
+        if (rtEl){ allapotFrissit(); if (window.szinkron.listakFrissit) window.szinkron.listakFrissit(); }
       });
     // ha a csatorna tartósan nem él (pl. a hálózat tiltja), percenként ránézünk
-    setInterval(() => { if (!rtEl && document.visibilityState === "visible") allapotFrissit(); }, 60000);
+    setInterval(() => { if (!rtEl && document.visibilityState === "visible"){ allapotFrissit(); window.szinkron.listakFrissit(); } }, 60000);
   }
 
   // ---------- jelenlét: ki van most belépve ----------
+  // A közös állapoton kívüli listák (üzenetek, előzmények, kedvencek, sablonok) pótlása
+  // kapcsolatkiesés vagy alvás után. Ami a lekérdezés alatt nálunk változott, az marad.
+  window.szinkron.listakFrissit = async () => {
+    const regiKedv = new Set(window.KEDVENCEK), idk = l => new Set(l.map(x => x.id));
+    const regi = { u: idk(window.UZENETEK), e: idk(window.ESEMENYEK), s: idk(window.SABLONOK) };
+    const [uz, es, sa, ke] = await Promise.all([
+      supa.from("uzenet").select("*").order("letrehozva", { ascending: false }).limit(500),
+      supa.from("naplo_esemeny").select("*").order("idopont", { ascending: false }).limit(1000),
+      supa.from("lista_sablon").select("*").order("nev"),
+      supa.from("kedvenc").select("cikk_kod")]);
+    if (uz.error || es.error || sa.error || ke.error) return;      // a következő alkalommal pótoljuk
+    const kozben = (helyi, volt, friss) => { const megvan = idk(friss); return helyi.filter(x => !volt.has(x.id) && !megvan.has(x.id)); };
+    window.UZENETEK = [...uz.data.slice().reverse(), ...kozben(window.UZENETEK, regi.u, uz.data)];
+    window.ESEMENYEK = [...kozben(window.ESEMENYEK, regi.e, es.data), ...es.data];
+    window.SABLONOK = [...sa.data, ...kozben(window.SABLONOK, regi.s, sa.data)];
+    const kedv = window.KEDVENCEK, fent = new Set(ke.data.map(k => k.cikk_kod));
+    new Set([...kedv, ...regiKedv, ...fent]).forEach(k => {
+      if (kedv.has(k) === regiKedv.has(k)) fent.has(k) ? kedv.add(k) : kedv.delete(k);
+    });
+    window.uzenetFrissult(); window.esemenyFrissult(); window.sablonokFrissultek(); window.kedvencekFrissultek();
+  };
   function jelenletIndit(){
     const el = document.getElementById("onlineJelzo");
     const he = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
@@ -5962,9 +6136,10 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
                 cimzett_id: cimzettId || null, cimzett: cimzett ? cimzett.nev : null,
                 tipus: tipus || "uzenet" })
       .select().single();
-    if (error){ console.error("Üzenet hiba:", error); alert("Nem sikerült elküldeni az üzenetet. Próbáld meg még egyszer."); return; }
+    if (error){ console.error("Üzenet hiba:", error); alert("Nem sikerült elküldeni az üzenetet. Próbáld meg még egyszer."); return false; }
     if (!window.UZENETEK.some(u => u.id === data.id)) window.UZENETEK.push(data);
     if (window.uzenetFrissult) window.uzenetFrissult();
+    return true;
   };
   // Új igénylista leadásakor a gazdasági és admin szerepűek címzett üzenetet
   // kapnak, hogy náluk a harang jelezzen (eddig telefonon és e-mailben ment).
@@ -6079,7 +6254,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
       (munkak || []).forEach(s => { MENTETT[s.kulcs] = normalizal(s.kulcs, s.ertek); });
       const { data: uzik } = await supa.from("uzenet").select("*").order("letrehozva", { ascending: false }).limit(500);
       window.UZENETEK = (uzik || []).slice().reverse();
-      const { data: esik } = await supa.from("naplo_esemeny").select("*").order("idopont", { ascending: false }).limit(300);
+      const { data: esik } = await supa.from("naplo_esemeny").select("*").order("idopont", { ascending: false }).limit(1000);
       window.ESEMENYEK = esik || [];
       const { data: fiokok } = await supa.from("profiles").select("id, nev, szerep").eq("aktiv", true).order("nev");
       window.FIOKOK = fiokok || [];
@@ -6241,7 +6416,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     if (!cel || PROFIL.szerep !== "admin") return;
     cel.innerHTML = `<div class="megj" style="margin-top:8px">Betöltés...</div>`;
     const { data, error } = await supa.from("munka_allapot_tortenet")
-      .select("id, kulcs, mikor, volt_frissitette, ertek").order("id", { ascending: false }).limit(40);
+      .select("id, kulcs, mikor, felulirta, ertek").order("id", { ascending: false }).limit(40);
     if (error){ cel.innerHTML = `<div class="megj" style="margin-top:8px">A visszaállítási pontok nem tölthetők be.</div>`; return; }
     if (!data.length){ cel.innerHTML = `<div class="megj" style="margin-top:8px">Még nincs visszaállítási pont.</div>`; return; }
     const meret = e => Array.isArray(e) ? `${e.length} tétel`
@@ -6251,7 +6426,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
           <td style="white-space:nowrap">${pIdo(p.mikor)}</td>
           <td>${pEsc(SZAKASZ_NEV[p.kulcs] || p.kulcs)}</td>
           <td>${pEsc(meret(p.ertek))}</td>
-          <td>${pEsc(p.volt_frissitette || "-")}</td>
+          <td>${pEsc((window.FIOKOK || []).find(f => f.id === p.felulirta)?.nev || "-")}</td>
           <td><button class="gomb masodlagos" data-pont="${p.id}" style="font-size:11.5px;padding:5px 9px">Visszaállítás</button></td>
         </tr>`).join("") + `</tbody></table>`;
     cel.querySelectorAll("[data-pont]").forEach(b => b.onclick = async () => {
