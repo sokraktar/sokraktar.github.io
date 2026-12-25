@@ -1314,7 +1314,7 @@ mark{background:#FDF3DF;color:inherit;padding:0 1px;border-radius:3px;font-weigh
     <button class="gomb" id="lbBezar">Bezárás</button>
   </div>
 </div>
-<footer>Sürgősségi Orvostani Klinika · Semmelweis Egyetem · belső használatra · v3.10</footer>
+<footer>Sürgősségi Orvostani Klinika · Semmelweis Egyetem · belső használatra · v3.10.1</footer>
 <script>
 // Az app belépés után indul: az adatokat és a közös munkaállapotot a szerverről kapja.
 window.appStart = function(ADAT, MENTETT, PROFIL){
@@ -1563,12 +1563,14 @@ function jelzes(szoveg, tipus){
 // regi: a művelet előtti, irt: a művelet utáni bejegyzések másolata (kód szerint).
 const modMasolat = (mod, kodok) => JSON.parse(JSON.stringify(Object.fromEntries(kodok.map(k => [k, mod[k] || null]))));
 function modVissza(mod, regi, irt){
-  const azonos = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const ures = v => v === "" ? null : v ?? null;       // a szerverről az üres érték "" alakban jön vissza
+  const azonos = (a, b) => JSON.stringify(ures(a)) === JSON.stringify(ures(b));
   Object.keys(regi).forEach(kod => {
     if (irt[kod] && !mod[kod]) return;                  // közben más törölte a bejegyzést
     const r = regi[kod] || {}, i = irt[kod] || {}, kesz = { ...mod[kod] };
+    const masKapcsolta = !azonos(kesz.inaktiv, i.inaktiv);   // közben más kapcsolta át a cikket: az oka is az övé
     new Set([...Object.keys(r), ...Object.keys(i)]).forEach(f => {
-      if (azonos(r[f], i[f]) || !azonos(kesz[f], i[f])) return;
+      if (azonos(r[f], i[f]) || !azonos(kesz[f], i[f]) || (masKapcsolta && f.startsWith("inaktiv"))) return;
       if (f in r) kesz[f] = r[f]; else delete kesz[f];
     });
     const tartalom = Object.entries(kesz).some(([f, v]) => v && f !== "ki" && f !== "mikor");
@@ -3983,28 +3985,48 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   listaLeadas.onclick = async () => {
     if (!ellenoriz()) return;
     leadasFolyik(true);                   // egy lista egyszer adható le
-    try { await leadas(); } finally { leadasFolyik(false); }
+    let kesz = false;                     // a háttérben véget érő leadás ne oldja fel a következőt
+    const felold = () => { if (!kesz){ kesz = true; leadasFolyik(false); } };
+    try { await leadas(felold); } finally { felold(); }
   };
   function leadasFolyik(be){
     listaLeadas.disabled = be;
+    document.getElementById("kosar").inert = be;     // a leadás alatt beírt adat elveszne
     listaLeadas.textContent = be ? "Leadás folyamatban..." : "Igénylista leadása";
   }
-  async function leadas(){
+  async function leadas(felold){
     // Leadás előtt a legfrissebb közös listára állunk: lehet, hogy a kolléga épp most
     // adta le, csak a lapunk a gépelés vagy egy kapcsolatkiesés miatt még nem mutatja.
     const latott = window.szinkron.kanon(MUNKA.tetelek);
     halasztFlush();
     const szunet = ms => new Promise(kesz => setTimeout(kesz, ms));
     // válasz nélkül maradó kérésre sem várunk 12 másodpercnél tovább
-    if (!await Promise.race([window.szinkron.frissit(), szunet(12000)])){
+    const hatarido = Date.now() + 12000;
+    let friss;
+    do {
+      friss = await Promise.race([window.szinkron.frissit(), szunet(Math.max(0, hatarido - Date.now()))]);
+      if (friss === "uton") await szunet(200);     // a saját mentésünk végéig a kolléga leadása nem látszik
+    } while (friss === "uton" && Date.now() < hatarido);
+    if (friss !== true){
       alert("Most nem érhető el a közös adatbázis, ezért a lista nincs leadva. A tételek megmaradtak a listán. Ha visszajött a kapcsolat, add le újra.");
       return;
     }
     if (window.szinkron.kanon(MUNKA.tetelek) !== latott){
       alert(MUNKA.tetelek.length
-        ? "Közben más is módosította ezt a listát, ezért még nincs leadva. Már a friss lista látszik: nézd át, és add le újra."
+        ? "Közben módosult a lista, ezért még nincs leadva. Már a friss lista látszik: nézd át, majd add le újra."
         : "Ezt a listát közben más már leadta vagy kiürítette, ezért nem került be még egyszer. A Rendelésnaplóban meg tudod nézni.");
       return;
+    }
+    // Ha a kolléga rendelése már a naplóban van, de nála a lista ürítése még nem ment fel,
+    // itt még a teljes lista látszik: a negyedórán belül leadott, azonos tételekre rákérdezünk.
+    const imentLeadott = MUNKA.leadott.filter(b => Math.abs(Date.now() - new Date(b.mikor)) < 15 * 60000);
+    const marLeadta = t => imentLeadott.find(b => b.tetelek.some(x =>
+      ["id", "kod", "nev", "menny", "egyseg"].every(m => (x[m] ?? "") === (t[m] ?? ""))));
+    const ismert = MUNKA.tetelek.filter(marLeadta);
+    if (ismert.length){
+      const b = marLeadta(ismert[0]);
+      if (!confirm((ismert.length === MUNKA.tetelek.length ? "Ezt a listát" : `A lista ${ismert.length} tételét`)
+          + ` ${new Date(b.mikor).toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" })}-kor már leadta: ${b.igenylo || "ismeretlen"}. A rendelés a Rendelésnaplóban van.\n\nBiztosan leadod még egyszer?`)) return;
     }
     const most = new Date();
     const igenylesId = most.getTime();
@@ -4043,7 +4065,7 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     const kesett = !felment();
     if (kesett){
       alert("A rendelés még nem került fel a közös naplóba, mert a mentés most nem sikerül. A rendszer magától újrapróbálja, addig ne zárd be ezt a lapot. A gazdasági iroda akkor kap értesítést, amikor a rendelés felkerült.");
-      leadasFolyik(false);
+      felold();
       while (!felment()) await szunet(1000);
     }
     esemeny("rendelésleadás", ujDb + " tételes igénylista",
@@ -5223,6 +5245,8 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
   </div>
   <div class="kartya">
     <h3>Verziónapló – mi változott?</h3>
+    <p style="margin-bottom:6px"><b>v3.10.1</b> · leadáskor a lap lassú hálózatnál is észreveszi, ha a listát egy kolléga épp most adta le</p>
+    <p style="margin-bottom:6px"><b>v3.10.1</b> · a visszakapcsolás visszavonása az inaktiválás okát és az inaktiváló nevét is visszaállítja</p>
     <p style="margin-bottom:6px"><b>v3.10</b> · a becsült érték csak ott jelenik meg, ahol az ár és a mennyiség ugyanarra az egységre szól. Eddig, ha az SAP a doboz árát ismerte, a lista viszont darabra szólt, több tízmillió forintos tétel is kijöhetett. A kimaradó tételek száma ki van írva</p>
     <p style="margin-bottom:6px"><b>v3.10</b> · Újrarendelésnél, sablonnál és hiánypótlásnál a doboz és a darab nem adódik össze: ahol ismert a kiszerelés, a rendszer átszámol, ahol nem, külön sor lesz. A cikk az adatlapján megadott rendelési egységgel kerül a listára</p>
     <p style="margin-bottom:6px"><b>v3.10</b> · a leadás csak akkor írja ki, hogy kész, ha a rendelés tényleg felkerült a közös naplóba, és szól, ha a listát közben más már leadta</p>
@@ -5852,7 +5876,8 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     atvesz(kulcs, ertek, verzio);
   }
   // A szerver állapotának újraolvasása: csak azt a szakaszt töltjük le, ami változott.
-  // Visszatérés: elérhető volt-e a szerver.
+  // Visszatérés: elérhető volt-e a szerver, illetve "uton", ha egy változott szakaszt a saját,
+  // közben futó mentésünk miatt még nem vehettünk át.
   async function allapotFrissit(){
     if (!window.szinkron.alkalmaz || !PROFIL) return false;
     const { data, error } = await supa.from("munka_allapot").select("kulcs, frissitve");
@@ -5861,11 +5886,16 @@ const katJel = kt => `<span class="kat"><span class="pont" style="background:${K
     if (!kell.length) return true;
     const elotte = { ...verziok };
     const { data: sorok, error: sorHiba } = await supa.from("munka_allapot").select("kulcs, ertek, frissitve").in("kulcs", kell);
+    let kimaradt = false;
     (sorok || []).forEach(s => {
-      if (uton === s.kulcs || verziok[s.kulcs] !== elotte[s.kulcs]) return;   // közben mentettünk: annál frissebbet nem tudunk
+      if (uton === s.kulcs){ kimaradt = true; return; }
+      if (verziok[s.kulcs] !== elotte[s.kulcs]){          // közben mentettünk: ez a válasz régebbi vagy újabb is lehet
+        if (verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])) kimaradt = true;
+        return;
+      }
       if (verzioSzam(s.frissitve) !== verzioSzam(verziok[s.kulcs])) atvesz(s.kulcs, s.ertek, s.frissitve);
     });
-    return !sorHiba;
+    return sorHiba ? false : kimaradt ? "uton" : true;
   }
   window.szinkron.frissit = allapotFrissit;
   // Egy szakasz mentése. Visszatérés: null = mentve vagy várakozik, különben a hiba.
